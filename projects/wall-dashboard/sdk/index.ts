@@ -118,14 +118,15 @@ export const defineApp =
 export type Background = {
   /** https URLs (their origins are added to the CSP's img-src) or same-origin paths. */
   images: string[];
-  /** Minutes per image (default 60). The image follows the clock, not a stored state: every
+  /** Minutes per image (default 60; fractions work, e.g. 0.5). The image follows the clock, not a stored state: every
    *  screen shows the same one, and a reload keeps it. */
   every?: number;
   /** Random order, each image once per round (default: listed order). */
   shuffle?: boolean;
   /** Crossfade between images in seconds (default 3; 0 = hard cut). */
   fade?: number;
-  /** Slow zoom over each image's time (Ken Burns), e.g. 1.1 = 10 % larger at the end. */
+  /** Slow zoom over each image's time (Ken Burns), e.g. 1.1 = 10 % larger at the end, towards a
+   *  random spot per image (the same on every screen). */
   zoom?: number;
   /** Scrim opacity 0–1 (default 0.6). A function is re-read every minute, e.g. to fade the
    *  photos out towards bedtime: `(now) => (now.getHours() >= 19 ? 1 : 0.6)`. */

@@ -150,7 +150,7 @@ label, defaults, lazy `ui` / `server` imports) into a **typed factory**: `weathe
   browser bundle — only the variable name ships to the client. Server code (`server.ts`) is
   stubbed out of the bundle entirely.
 
-<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={178} end={180} />
+<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={179} end={181} />
 
 ## Config
 
@@ -177,11 +177,11 @@ need a rebuild** — re-run `install-shell.sh` (below) after changing it.
 `background` puts photos behind all apps, under a scrim in the theme's background color:
 
 - **`images`:** https URLs (each origin is added to the CSP's `img-src`) or same-origin paths.
-- **`every`:** minutes per image (default 60). The image follows the clock instead of a stored
+- **`every`:** minutes per image (default 60; fractions work, e.g. `0.5`). The image follows the clock instead of a stored
   state, so every screen shows the same one and a reload keeps it. **`shuffle: true`** picks a
   random order with each image once per round, the same on every screen.
 - **`fade`:** crossfade in seconds (default 3, `0` = hard cut). **`zoom`:** a slow zoom over each
-  image's time, e.g. `1.1` (a reload resumes it mid-way).
+  image's time, e.g. `1.1`, towards a random spot (a reload resumes it mid-way).
 - **`dim`:** the scrim's opacity (0–1, default 0.6), or a `(now) => number` function, re-read every
   minute and eased between values, e.g. to fade the photos out towards bedtime.
 

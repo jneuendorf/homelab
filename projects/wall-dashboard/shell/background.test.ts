@@ -12,6 +12,12 @@ test('images follow the local clock in listed order, from midnight', () => {
     ['a', 'a', 'b', 'd', 'a'],
   );
   assert.equal(pick(background, at(2, 15)).progress, 0.25);
+  // fractions of a minute: every 30 s
+  const fast = { images, every: 0.5 };
+  assert.deepEqual(
+    [0, 29_999, 30_000, 60_000, 90_000].map((ms) => pick(fast, at(0) + ms).image),
+    ['a', 'a', 'b', 'c', 'd'],
+  );
 });
 
 test('shuffle: each image once per round, same order for the same round', () => {
@@ -27,4 +33,16 @@ test('shuffle: each image once per round, same order for the same round', () => 
     ),
   );
   assert.ok(orders.size > 1);
+});
+
+test('zoom anchor: random per slot, the same on every screen, away from the edges', () => {
+  const background = { images, every: 60 };
+  const anchors = [0, 1, 2, 3].map((h) => pick(background, at(h)).anchor);
+  assert.equal(pick(background, at(0, 30)).anchor, anchors[0]);
+  assert.ok(new Set(anchors).size > 1);
+  for (const anchor of anchors) {
+    for (const value of anchor.split(' ').map(Number.parseFloat)) {
+      assert.ok(value >= 20 && value <= 80, anchor);
+    }
+  }
 });

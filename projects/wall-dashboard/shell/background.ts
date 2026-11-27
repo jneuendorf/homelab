@@ -1,6 +1,5 @@
 // Background photos: two fixed layers that crossfade, plus the scrim (body::after in shell.css).
 import type { Background } from '#sdk';
-import { everyMinute } from '#sdk/utils';
 
 const minute = 60_000;
 
@@ -30,7 +29,10 @@ export const pick = (background: Background, now: number) => {
       [order[i], order[j]] = [order[j], order[i]];
     }
   }
-  return { image: order[index], progress: slot % 1 };
+  // zoom anchor per slot, also seeded: between 20 % and 80 % so the zoom never hugs an edge
+  const spot = random(Math.floor(slot) * 7919 + 1);
+  const anchor = `${20 + 60 * spot()}% ${20 + 60 * spot()}%`;
+  return { image: order[index], slot: Math.floor(slot), progress: slot % 1, anchor };
 };
 
 export const startBackground = (background: Background) => {
@@ -50,18 +52,23 @@ export const startBackground = (background: Background) => {
     return layer;
   });
   let front = 0;
-  let shown = '';
+  let shown = -1;
 
   const update = () => {
     const now = Date.now();
     const value =
       typeof background.dim === 'function' ? background.dim(new Date(now)) : background.dim;
     root.style.setProperty('--bg-dim', String(Math.min(1, Math.max(0, value ?? 0.6))));
-    const { image, progress } = pick(background, now);
-    if (!image || image === shown) {
+    const { image, slot: current, progress, anchor } = pick(background, now);
+    // next check: the slot's end, or the next minute for `dim`, whichever comes first
+    const toSlot = (1 - progress) * slot * 1000;
+    setTimeout(update, Math.min(toSlot, minute - (now % minute)) + 20);
+    // a new slot, even with the same image (one image, a repeat across shuffle rounds),
+    // restarts the zoom
+    if (!image || current === shown) {
       return;
     }
-    shown = image;
+    shown = current;
     // load first, then fade: a slow photo never fades in half-drawn
     const loader = new Image();
     loader.onload = () => {
@@ -72,6 +79,7 @@ export const startBackground = (background: Background) => {
       void back.offsetWidth;
       back.style.animation = '';
       back.style.animationDelay = `${-progress * every * 60}s`;
+      back.style.transformOrigin = anchor;
       back.classList.add('on');
       layers[front].classList.remove('on');
       front = 1 - front;
@@ -79,5 +87,4 @@ export const startBackground = (background: Background) => {
     loader.src = image;
   };
   update();
-  everyMinute(update);
 };
