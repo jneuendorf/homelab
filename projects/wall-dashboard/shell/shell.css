@@ -19,6 +19,46 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Optional photos (dashboard `background`, shell/background.ts): two fixed layers that crossfade,
+   since iOS ignores background-attachment: fixed. The scrim is the theme's --bg at --bg-dim, eased
+   between the minute updates so a time-based dim fades instead of stepping. */
+:root[data-bg] {
+  background: var(--bg);
+}
+:root[data-bg] body {
+  background: transparent;
+}
+.bg-layer,
+:root[data-bg] body::after {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.bg-layer {
+  background: center / cover no-repeat;
+  opacity: 0;
+  transition: opacity var(--bg-fade) ease-in-out;
+  animation: bg-zoom var(--bg-zoom-time) linear both;
+}
+.bg-layer.on {
+  opacity: 1;
+}
+@keyframes bg-zoom {
+  to {
+    transform: scale(var(--bg-zoom));
+  }
+}
+:root[data-bg] body::after {
+  content: '';
+  background: var(--bg);
+  opacity: var(--bg-dim);
+  transition: opacity 60s linear;
+}
+
 #nav {
   grid-area: nav;
   display: flex;

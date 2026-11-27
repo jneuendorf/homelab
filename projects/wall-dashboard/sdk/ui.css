@@ -98,6 +98,10 @@
     color: var(--bg);
     font-weight: bold;
   }
+  /* Over a background photo, outline buttons get a solid face so labels never sit on the photo. */
+  :root[data-bg] .ui-btn:not(.ui-btn--primary) {
+    background: var(--surface);
+  }
 
   /* Pill for tabs, filters and small secondary actions; aria-pressed="true" marks the active one. */
   .ui-chip {

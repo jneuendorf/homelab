@@ -14,7 +14,7 @@
     "build": "node build.ts",
     "start": "node --env-file-if-exists=.env server/main.ts",
     "dev": "node build.ts && node --env-file-if-exists=.env server/main.ts",
-    "test": "node --test 'sdk/*.test.ts' 'server/*.test.ts' 'apps/**/*.test.ts'",
+    "test": "node --test 'sdk/*.test.ts' 'server/*.test.ts' 'shell/*.test.ts' 'apps/**/*.test.ts'",
     "check": "tsc",
     "lint": "biome check && prettier --ignore-path ../../.prettierignore --check ."
   },

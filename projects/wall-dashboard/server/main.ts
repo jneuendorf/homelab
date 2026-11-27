@@ -35,6 +35,13 @@ const securityHeaders = {
 
 const dashboard = await loadConfig();
 const checkPin = pinCheck();
+// background photos from other hosts: allow just their origins (paths stay under 'self')
+for (const image of dashboard.background?.images ?? []) {
+  const origin = URL.parse(image, 'http://self')?.origin;
+  if (origin?.startsWith('https://')) {
+    baseCsp['img-src'].push(origin);
+  }
+}
 
 mkdirSync(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);

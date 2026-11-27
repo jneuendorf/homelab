@@ -2,11 +2,16 @@
 import dashboard from '#config';
 import { type AppContext, forUser, membersOf, type User } from '#sdk';
 import { $, html, raw } from '#sdk/utils';
+import { startBackground } from './background.ts';
 
 const { users, locale = 'de-DE' } = dashboard;
 const apps = dashboard.apps.flatMap((app) => (app.ui ? [{ ...app, ui: app.ui }] : []));
 document.title = dashboard.title ?? 'Wall';
 document.documentElement.dataset.theme = dashboard.theme ?? 'kids';
+
+if (dashboard.background?.images.length) {
+  startBackground(dashboard.background);
+}
 
 const remembered = (key: string) => {
   try {

@@ -150,7 +150,7 @@ label, defaults, lazy `ui` / `server` imports) into a **typed factory**: `weathe
   browser bundle — only the variable name ships to the client. Server code (`server.ts`) is
   stubbed out of the bundle entirely.
 
-<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={159} end={161} />
+<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={178} end={180} />
 
 ## Config
 
@@ -158,7 +158,7 @@ One typed file lists users and apps; menubar order = array order. The repo holds
 sample**; the real one is `dashboard.local.ts` next to it, gitignored and only in the CT. Calendar
 URLs carry tokens, so they come from `.env` via `secret()`:
 
-<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={17} end={38} />
+<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={17} end={45} />
 
 **Users** are **members** — kids or adults, the apps don't care — plus at least one **admin**.
 `defineDashboard` adds a default admin, _Eltern_, unless a user has `admin: true`. Picking an admin
@@ -173,6 +173,20 @@ This keeps kids out; it isn't real security (one shared, short PIN over plain HT
 
 `theme` is `kids`, `night` or `contrast`. The config is bundled into the browser too, so **edits
 need a rebuild** — re-run `install-shell.sh` (below) after changing it.
+
+`background` puts photos behind all apps, under a scrim in the theme's background color:
+
+- **`images`:** https URLs (each origin is added to the CSP's `img-src`) or same-origin paths.
+- **`every`:** minutes per image (default 60). The image follows the clock instead of a stored
+  state, so every screen shows the same one and a reload keeps it. **`shuffle: true`** picks a
+  random order with each image once per round, the same on every screen.
+- **`fade`:** crossfade in seconds (default 3, `0` = hard cut). **`zoom`:** a slow zoom over each
+  image's time, e.g. `1.1` (a reload resumes it mid-way).
+- **`dim`:** the scrim's opacity (0–1, default 0.6), or a `(now) => number` function, re-read every
+  minute and eased between values, e.g. to fade the photos out towards bedtime.
+
+Buttons get a solid face over the photos, so labels never sit on them; still pick calm, darker
+images.
 
 ## Routines
 
@@ -194,7 +208,7 @@ server store, so every screen agrees, and it resets per day. First to finish a r
   member adds `items` or moves a `deadline` without repeating the rest. A routine without items for
   anyone that day (weekend, callback returning `[]`) is skipped.
 
-<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={39} end={77} />
+<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={46} end={84} />
 
 `items` and `badges` are a plain value **or** a `(ctx) => value` callback. Callbacks run in the
 browser and are bundled, so they may import shared helpers.
@@ -204,7 +218,7 @@ browser and are bundled, so they may import shared helpers.
 `ctx.calendar` holds today's events (this user's + family-wide, incl. `location`); `ctx.weather`
 the day parts from the weather app. A dynamic morning from the sample:
 
-<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={90} end={112} />
+<CodeSnippet file="projects/wall-dashboard/dashboard.config.ts" start={97} end={119} />
 
 Done-state is keyed by routine and item **label**, so a callback can add or drop items without
 scrambling checkmarks — keep labels unique per user and routine. Badge ideas: [emojis.wiki/success](https://emojis.wiki/success/).

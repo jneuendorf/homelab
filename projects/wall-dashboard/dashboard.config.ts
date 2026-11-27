@@ -18,6 +18,13 @@ export default defineDashboard({
   title: 'Familie',
   locale: 'de-DE',
   theme: 'kids',
+  // photos behind the apps, one per hour in random order; dim may follow the clock
+  // background: {
+  //   images: ['https://…/garden.jpg', 'https://…/beach.jpg'],
+  //   shuffle: true,
+  //   zoom: 1.1,
+  //   dim: (now) => (now.getHours() >= 19 ? 1 : 0.6), // covered from bedtime on
+  // },
   users: [
     { id: 'kind1', name: 'Kind 1', color: '#2ecc71', avatar: '🦊' },
     { id: 'kind2', name: 'Kind 2', color: '#3498db', avatar: '🐉' },
