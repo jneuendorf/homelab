@@ -9,7 +9,7 @@ const apps = dashboard.apps.flatMap((app) => (app.ui ? [{ ...app, ui: app.ui }] 
 document.title = dashboard.title ?? 'Wall';
 document.documentElement.dataset.theme = dashboard.theme ?? 'kids';
 
-if (dashboard.background?.images.length) {
+if (dashboard.background && Object.keys(dashboard.background.images).length) {
   startBackground(dashboard.background);
 }
 

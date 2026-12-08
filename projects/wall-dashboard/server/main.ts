@@ -8,6 +8,7 @@ import type { Handler, LogEntry, ServerStore, User } from '#sdk';
 import { pinCheck } from './admin.ts';
 import { loadConfig } from './config.ts';
 import { isAllowedHost, isLan, isSameOrigin } from './net.ts';
+import { isRemote, photoCache } from './photos.ts';
 
 const port = Number(process.env.PORT ?? 8090);
 const host = process.env.HOST ?? '0.0.0.0';
@@ -35,12 +36,11 @@ const securityHeaders = {
 
 const dashboard = await loadConfig();
 const checkPin = pinCheck();
-// background photos from other hosts: allow just their origins (paths stay under 'self')
-for (const image of dashboard.background?.images ?? []) {
-  const origin = URL.parse(image, 'http://self')?.origin;
-  if (origin?.startsWith('https://')) {
-    baseCsp['img-src'].push(origin);
-  }
+// background photos from other hosts: cached on disk and served same-origin (img-src stays 'self')
+const photos = Object.entries(dashboard.background?.images ?? {});
+const photo = photoCache(join(dirname(dbPath), 'photos'));
+for (const [name, url] of photos.filter(([, url]) => isRemote(url))) {
+  photo(name, url).catch((error) => console.error(error.message)); // fetch early, while the host still has it
 }
 
 mkdirSync(dirname(dbPath), { recursive: true });
@@ -232,6 +232,26 @@ const api = async (req: IncomingMessage, res: ServerResponse, appId: string, pat
   res.end(Buffer.from(await response.arrayBuffer()));
 };
 
+/** /bg/<index>: the configured remote photo, from the disk cache. */
+const servePhoto = async (req: IncomingMessage, res: ServerResponse, index: number) => {
+  const [name, url] = photos[index] ?? [];
+  if (!name || !url || !isRemote(url)) {
+    return send(res, 404, 'not found');
+  }
+  const { body, type, etag } = await photo(name, url).catch((error) => {
+    console.error(error.message);
+    throw Object.assign(new Error('photo unavailable'), { status: 502 });
+  });
+  // the index may point to another photo after a config change: revalidate, cheap via the etag
+  res.setHeader('etag', `"${etag}"`);
+  res.setHeader('cache-control', 'no-cache');
+  if (req.headers['if-none-match'] === `"${etag}"`) {
+    res.writeHead(304);
+    return res.end();
+  }
+  send(res, 200, body, type);
+};
+
 const serveStatic = async (res: ServerResponse, pathname: string) => {
   const file = normalize(join(publicDir, decodeURIComponent(pathname)));
   if (!file.startsWith(publicDir + sep)) {
@@ -276,6 +296,10 @@ createServer(async (req, res) => {
     if (pathname === '/api/unlock' && req.method === 'POST') {
       const denied = checkPin(req.headers['x-pin']?.toString() ?? null);
       return denied ? send(res, 403, denied) : send(res, 204, '');
+    }
+    const bg = pathname.match(/^\/bg\/(\d+)$/);
+    if (bg) {
+      return await servePhoto(req, res, Number(bg[1]));
     }
     const route = pathname.match(/^\/api\/([\w-]+)\/(.*)$/);
     if (route) {

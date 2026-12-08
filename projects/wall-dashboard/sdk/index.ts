@@ -116,8 +116,11 @@ export const defineApp =
   });
 
 export type Background = {
-  /** https URLs (their origins are added to the CSP's img-src) or same-origin paths. */
-  images: string[];
+  /** Photos by name: `{ glurak: 'https://…/a.jpg' }`, in rotation order (avoid number-only
+   *  names like '1', JavaScript sorts those first). URLs (JPEG, PNG, WebP, AVIF, GIF) are
+   *  downloaded once into photos/<name>-<code>.jpg next to the database, so a photo stays when
+   *  its host drops it; same-origin paths are used as they are. */
+  images: Record<string, string>;
   /** Minutes per image (default 60; fractions work, e.g. 0.5). The image follows the clock, not a stored state: every
    *  screen shows the same one, and a reload keeps it. */
   every?: number;

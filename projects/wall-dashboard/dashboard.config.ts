@@ -20,7 +20,7 @@ export default defineDashboard({
   theme: 'kids',
   // photos behind the apps, one per hour in random order; dim may follow the clock
   // background: {
-  //   images: ['https://…/garden.jpg', 'https://…/beach.jpg'],
+  //   images: { garden: 'https://…/garden.jpg', beach: 'https://…/beach.jpg' },
   //   shuffle: true,
   //   zoom: 1.1,
   //   dim: (now) => (now.getHours() >= 19 ? 1 : 0.6), // covered from bedtime on

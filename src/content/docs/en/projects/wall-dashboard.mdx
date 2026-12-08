@@ -150,7 +150,7 @@ label, defaults, lazy `ui` / `server` imports) into a **typed factory**: `weathe
   browser bundle — only the variable name ships to the client. Server code (`server.ts`) is
   stubbed out of the bundle entirely.
 
-<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={179} end={181} />
+<CodeSnippet file="projects/wall-dashboard/sdk/index.ts" start={182} end={184} />
 
 ## Config
 
@@ -176,7 +176,10 @@ need a rebuild** — re-run `install-shell.sh` (below) after changing it.
 
 `background` puts photos behind all apps, under a scrim in the theme's background color:
 
-- **`images`:** https URLs (each origin is added to the CSP's `img-src`) or same-origin paths.
+- **`images`:** photo URLs or same-origin paths by name, `{ glurak: 'https://…/a.jpg' }`. The
+  server downloads each URL once into `photos/<name>-<code>.jpg` next to the database and serves
+  it from there, so the tablet never contacts the photo host and a photo stays when its host drops
+  it. Renaming a photo renames its file; files of photos you removed stay until you delete them.
 - **`every`:** minutes per image (default 60; fractions work, e.g. `0.5`). The image follows the clock instead of a stored
   state, so every screen shows the same one and a reload keeps it. **`shuffle: true`** picks a
   random order with each image once per round, the same on every screen.

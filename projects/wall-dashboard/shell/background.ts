@@ -15,7 +15,10 @@ const random = (seed: number) => () => {
  *  reloads and other screens agree without storing anything. Slots start at local midnight
  *  when `every` divides a day (60, 120, 1440 …).
  *  ponytail: a shuffled round may start with the image the last one ended on. */
-export const pick = (background: Background, now: number) => {
+export const pick = (
+  background: { images: string[]; every?: number; shuffle?: boolean },
+  now: number,
+) => {
   const { images, every = 60, shuffle = false } = background;
   const local = now - new Date(now).getTimezoneOffset() * minute;
   const slot = local / (every * minute);
@@ -35,7 +38,12 @@ export const pick = (background: Background, now: number) => {
   return { image: order[index], slot: Math.floor(slot), progress: slot % 1, anchor };
 };
 
-export const startBackground = (background: Background) => {
+export const startBackground = (config: Background) => {
+  // remote photos come from the server's disk cache (server/photos.ts), by their index
+  const images = Object.values(config.images).map((url, i) =>
+    /^https?:\/\//.test(url) ? `/bg/${i}` : url,
+  );
+  const background = { ...config, images };
   const root = document.documentElement;
   const { fade = 3, zoom, every = 60 } = background;
   root.dataset.bg = '';
