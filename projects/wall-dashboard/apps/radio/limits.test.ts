@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { beat, check, emptyUsage, extend, type Limits, start, stopAt } from './limits.ts';
+import {
+  beat,
+  check,
+  emptyUsage,
+  extend,
+  type Limits,
+  start,
+  stopAt,
+  todayWindows,
+} from './limits.ts';
 
 const at = (day: number, h: number, m = 0) => new Date(2026, 10, day, h, m).getTime(); // 23 = Mon
 const min = 60_000;
@@ -60,4 +69,16 @@ test('the daily budget is shared; a short pause keeps the run, stale plays end a
   u = { ...u, used: 30 * min, play: null };
   assert.deepEqual(check(limits, u, at(28, 10)), { reason: 'day', until: at(29, 0) });
   assert.equal(check(limits, u, at(29, 9)), null); // a new day starts over
+});
+
+test("today's windows for the strip: only those starting today, in order", () => {
+  const windows = [
+    { from: '19:00', until: '06:00' }, // yesterday's run into today is left out
+    { days: 'mo-fr', from: '06:30', until: '07:35-10' },
+  ] satisfies Limits['windows'];
+  assert.deepEqual(todayWindows(windows, at(23, 12)), [
+    [at(23, 6, 30), at(23, 7, 25)],
+    [at(23, 19), at(24, 6)],
+  ]);
+  assert.deepEqual(todayWindows(undefined, at(23, 12)), []);
 });

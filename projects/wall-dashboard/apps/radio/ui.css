@@ -96,3 +96,26 @@
   gap: 0.5em;
   margin-top: 1.2em;
 }
+
+/* today's radio times; the current one stands out */
+.radio-windows {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45em;
+  margin-bottom: 0.4em;
+}
+.radio-window {
+  padding: 0.2em 0.7em;
+  border: var(--border) solid var(--surface);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 0.85em;
+}
+.radio-window.now {
+  border-color: var(--accent);
+  font-weight: bold;
+}
+.radio-window.past {
+  opacity: 0.5;
+  text-decoration: line-through;
+}

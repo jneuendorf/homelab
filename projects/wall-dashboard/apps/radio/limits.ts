@@ -74,6 +74,14 @@ const intervals = (windows: Window[], now: number) => {
   );
 };
 
+/** Today's windows as sorted [start, end] intervals, for the strip on the tile. */
+export const todayWindows = (windows: Window[] | undefined, now: number) => {
+  const today = dayKey(new Date(now));
+  return intervals(windows ?? [], now)
+    .filter(([start]) => dayKey(new Date(start)) === today)
+    .sort((a, b) => a[0] - b[0]);
+};
+
 /** null = inside a window (or none set), else when the next one opens. */
 const windowBlock = (windows: Window[] | undefined, now: number): Block | null => {
   if (!windows?.length) {

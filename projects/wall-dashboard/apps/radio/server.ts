@@ -26,6 +26,7 @@ const view = (config: RadioConfig, usage: rules.Usage, stations: Station[]) => {
   const stop = rules.stopAt(limits, usage, now);
   return {
     configured: Object.keys(limits).length > 0,
+    windows: rules.todayWindows(limits.windows, now),
     blocked: rules.check(limits, usage, now),
     stations: Object.fromEntries(
       stations.map((s) => [s.id, rules.check(limits, usage, now, s.id)]),

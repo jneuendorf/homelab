@@ -197,11 +197,19 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       return '⏳ morgen wieder';
     }
     if (block.until == null) {
-      return '🔒';
+      return '🔒 keine Radiozeit';
     }
     const sameDay = new Date(block.until).toDateString() === new Date().toDateString();
     const day = new Date(block.until).toLocaleDateString(ctx.locale, { weekday: 'short' });
-    return `🔒 ${sameDay ? 'ab' : day} ${hm(block.until)}`;
+    return `🔒 keine Radiozeit · wieder ${sameDay ? 'ab' : day} ${hm(block.until)}`;
+  };
+  /** Today's radio times, like the routine strip: past, now, next. */
+  const strip = () => {
+    const at = Date.now();
+    return (limits?.windows ?? []).map(([start, end]) => {
+      const phase = end <= at ? 'past' : start <= at ? 'now' : 'next';
+      return raw(html`<span class="radio-window ${phase}">${hm(start)}–${hm(end)}</span>`);
+    });
   };
   const summary = () => {
     if (!limits?.configured) {
@@ -221,7 +229,8 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
   const statusText = (s: Station) => {
     const block = limits?.stations[s.id];
     if (playing?.id !== s.id) {
-      return block ? reasonText(block) : '';
+      // the summary already says why everything is closed; the tile only names its own reason
+      return !block ? '' : limits?.blocked ? '🔒' : reasonText(block);
     }
     const left = warning();
     if (status === 'playing' && left != null) {
@@ -243,6 +252,7 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       refresh();
     }
     el.innerHTML = html`<div class="radio">
+      ${limits?.windows.length ? raw(html`<div class="radio-windows">${strip()}</div>`) : ''}
       <p class="radio-summary">${summary()}</p>
       <div class="radio-grid">
         ${stations.map((s) =>
