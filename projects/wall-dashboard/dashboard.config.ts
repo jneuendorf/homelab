@@ -5,6 +5,7 @@ import { activity } from './apps/activity/index.ts';
 import { awards } from './apps/awards/index.ts';
 import { calendar } from './apps/calendar/index.ts';
 import { lists } from './apps/lists/index.ts';
+import { photos } from './apps/photos/index.ts';
 import { radio } from './apps/radio/index.ts';
 import { routine } from './apps/routine/index.ts';
 import { today } from './apps/today/index.ts';
@@ -152,5 +153,6 @@ export default defineDashboard({
     }),
     weather({ lat: 52.52, lon: 13.41 }),
     activity(), // Protokoll: who did what, for parents
+    photos(), // Fotos: background photos, add by URL or upload, for parents
   ],
 });

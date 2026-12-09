@@ -8,7 +8,7 @@ import type { Handler, LogEntry, ServerStore, User } from '#sdk';
 import { pinCheck } from './admin.ts';
 import { loadConfig } from './config.ts';
 import { isAllowedHost, isLan, isSameOrigin } from './net.ts';
-import { isRemote, photoCache } from './photos.ts';
+import { maxBytes as maxPhoto, photoLibrary } from './photos.ts';
 
 const port = Number(process.env.PORT ?? 8090);
 const host = process.env.HOST ?? '0.0.0.0';
@@ -36,12 +36,6 @@ const securityHeaders = {
 
 const dashboard = await loadConfig();
 const checkPin = pinCheck();
-// background photos from other hosts: cached on disk and served same-origin (img-src stays 'self')
-const photos = Object.entries(dashboard.background?.images ?? {});
-const photo = photoCache(join(dirname(dbPath), 'photos'));
-for (const [name, url] of photos.filter(([, url]) => isRemote(url))) {
-  photo(name, url).catch((error) => console.error(error.message)); // fetch early, while the host still has it
-}
 
 mkdirSync(dirname(dbPath), { recursive: true });
 const db = new DatabaseSync(dbPath);
@@ -84,6 +78,15 @@ const storeFor = (app: string): ServerStore => ({
   },
 });
 
+// Background photos (server/photos.ts). Their list lives under 'background', which is no app:
+// the generic kv route can't write it, only the PIN-checked /bg routes below.
+const photos = photoLibrary(
+  join(dirname(dbPath), 'photos'),
+  dashboard.background?.images ?? {},
+  storeFor('background'),
+);
+photos.prefetch();
+
 const apps = new Map(dashboard.apps.map((app) => [app.id, app]));
 // biome-ignore lint/suspicious/noExplicitAny: one map for handlers of every app's config type
 const handlers = new Map<string, Handler<any>>();
@@ -124,12 +127,12 @@ const send = (res: ServerResponse, status: number, body: string | Buffer, type =
   res.end(body);
 };
 
-const readBody = async (req: IncomingMessage) => {
+const readBody = async (req: IncomingMessage, limit = maxBody) => {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > maxBody) {
+    if (size > limit) {
       throw Object.assign(new Error('body too large'), { status: 413 });
     }
     chunks.push(chunk);
@@ -232,24 +235,47 @@ const api = async (req: IncomingMessage, res: ServerResponse, appId: string, pat
   res.end(Buffer.from(await response.arrayBuffer()));
 };
 
-/** /bg/<index>: the configured remote photo, from the disk cache. */
-const servePhoto = async (req: IncomingMessage, res: ServerResponse, index: number) => {
-  const [name, url] = photos[index] ?? [];
-  if (!name || !url || !isRemote(url)) {
-    return send(res, 404, 'not found');
+/** /bg: the photo list (GET); parents add by URL (JSON) or upload (the file as the body).
+ *  /bg/<code>: one photo (GET); parents remove an added photo or an unused file (DELETE). */
+const photoRoutes = async (req: IncomingMessage, res: ServerResponse, code?: string) => {
+  if (req.method === 'GET' && !code) {
+    return send(res, 200, JSON.stringify(await photos.list()), types['.json']);
   }
-  const { body, type, etag } = await photo(name, url).catch((error) => {
-    console.error(error.message);
-    throw Object.assign(new Error('photo unavailable'), { status: 502 });
-  });
-  // the index may point to another photo after a config change: revalidate, cheap via the etag
-  res.setHeader('etag', `"${etag}"`);
-  res.setHeader('cache-control', 'no-cache');
-  if (req.headers['if-none-match'] === `"${etag}"`) {
-    res.writeHead(304);
-    return res.end();
+  if (req.method === 'GET' && code) {
+    const photo = await photos.photo(code);
+    if (!photo) {
+      return send(res, 404, 'not found');
+    }
+    // the code names the content, so a cached copy stays right: revalidate cheaply via the etag
+    res.setHeader('etag', `"${code}"`);
+    res.setHeader('cache-control', 'no-cache');
+    if (req.headers['if-none-match'] === `"${code}"`) {
+      res.writeHead(304);
+      return res.end();
+    }
+    return send(res, 200, photo.body, photo.type);
   }
-  send(res, 200, body, type);
+  const pin = req.headers['x-pin']?.toString() ?? null;
+  const admin = pin !== null && checkPin(pin) === null;
+  if (!admin) {
+    return send(res, 403, 'nur Eltern');
+  }
+  const by = userOf(req, admin)?.id ?? null;
+  if (req.method === 'DELETE' && code) {
+    addLog('photos', by, `✕ Foto ${await photos.remove(code)}`);
+    return send(res, 204, '');
+  }
+  if (req.method === 'POST' && !code) {
+    const upload = !req.headers['content-type']?.includes('json');
+    const body = await readBody(req, upload ? maxPhoto : maxBody);
+    const fields = upload ? null : JSON.parse(body.toString('utf8'));
+    const name = upload
+      ? await photos.upload(new URL(req.url ?? '', 'http://x').searchParams.get('name'), body)
+      : await photos.add(fields.name, fields.url);
+    addLog('photos', by, `＋ Foto ${name}`);
+    return send(res, 204, '');
+  }
+  send(res, 405, 'method not allowed');
 };
 
 const serveStatic = async (res: ServerResponse, pathname: string) => {
@@ -297,9 +323,9 @@ createServer(async (req, res) => {
       const denied = checkPin(req.headers['x-pin']?.toString() ?? null);
       return denied ? send(res, 403, denied) : send(res, 204, '');
     }
-    const bg = pathname.match(/^\/bg\/(\d+)$/);
+    const bg = pathname.match(/^\/bg(?:\/([0-9a-f]{12}))?$/);
     if (bg) {
-      return await servePhoto(req, res, Number(bg[1]));
+      return await photoRoutes(req, res, bg[1]);
     }
     const route = pathname.match(/^\/api\/([\w-]+)\/(.*)$/);
     if (route) {

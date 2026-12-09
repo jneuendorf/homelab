@@ -1,0 +1,69 @@
+.photos {
+  max-width: 48em;
+}
+.photos-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-bottom: 0.5em;
+}
+.photos-url,
+.photos-file {
+  flex: 1;
+  min-width: 10em;
+}
+.photos-message {
+  min-height: 1.3em;
+  color: var(--dim);
+  font-size: 0.85em;
+}
+.photos-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9em, 1fr));
+  gap: 0.7em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.photos-grid li {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  padding: 0.4em;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.photos-grid img,
+.photos-missing {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: calc(var(--radius) / 2);
+}
+.photos-missing {
+  display: grid;
+  place-items: center;
+  font-size: 2em;
+}
+.photos-grid small {
+  color: var(--dim);
+  font-size: 0.7em;
+  overflow-wrap: anywhere;
+}
+.photos-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3em;
+  margin-top: auto;
+}
+.photos-unused {
+  padding: 0;
+  list-style: none;
+}
+.photos-unused li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5em;
+  padding: 0.3em 0;
+  font-size: 0.8em;
+}

@@ -38,45 +38,54 @@ export const pick = (
   return { image: order[index], slot: Math.floor(slot), progress: slot % 1, anchor };
 };
 
-export const startBackground = (config: Background) => {
-  // remote photos come from the server's disk cache (server/photos.ts), by their index
-  const images = Object.values(config.images).map((url, i) =>
-    /^https?:\/\//.test(url) ? `/bg/${i}` : url,
-  );
-  const background = { ...config, images };
+/** Starts once the server lists a photo; `onChange` hands over a callback for list changes
+ *  (a photo added or removed in the Fotos app), which swap in the new pick right away. */
+export const startBackground = (
+  config: Omit<Background, 'images'> = {},
+  onChange: (reload: () => void) => void,
+) => {
   const root = document.documentElement;
-  const { fade = 3, zoom, every = 60 } = background;
-  root.dataset.bg = '';
-  root.style.setProperty('--bg-fade', `${fade}s`);
-  // the zoom runs `fade` seconds past the slot at the same speed, so the outgoing photo keeps
-  // moving until it has faded out instead of freezing at the boundary
+  const { fade = 3, zoom, every = 60 } = config;
   const slot = every * 60;
-  root.style.setProperty('--bg-zoom-time', `${slot + fade}s`);
-  root.style.setProperty('--bg-zoom', String(1 + ((zoom ?? 1) - 1) * ((slot + fade) / slot)));
-  const layers = [0, 1].map(() => {
-    const layer = document.createElement('div');
-    layer.className = 'bg-layer';
-    document.body.prepend(layer);
-    return layer;
-  });
+  let images: string[] = [];
+  let layers: HTMLElement[] = [];
   let front = 0;
   let shown = -1;
+  let shownImage = '';
 
-  const update = () => {
+  const setup = () => {
+    root.dataset.bg = '';
+    root.style.setProperty('--bg-fade', `${fade}s`);
+    // the zoom runs `fade` seconds past the slot at the same speed, so the outgoing photo keeps
+    // moving until it has faded out instead of freezing at the boundary
+    root.style.setProperty('--bg-zoom-time', `${slot + fade}s`);
+    root.style.setProperty('--bg-zoom', String(1 + ((zoom ?? 1) - 1) * ((slot + fade) / slot)));
+    layers = [0, 1].map(() => {
+      const layer = document.createElement('div');
+      layer.className = 'bg-layer';
+      document.body.prepend(layer);
+      return layer;
+    });
+    update();
+  };
+
+  const update = (reschedule = true) => {
     const now = Date.now();
-    const value =
-      typeof background.dim === 'function' ? background.dim(new Date(now)) : background.dim;
+    const value = typeof config.dim === 'function' ? config.dim(new Date(now)) : config.dim;
     root.style.setProperty('--bg-dim', String(Math.min(1, Math.max(0, value ?? 0.6))));
-    const { image, slot: current, progress, anchor } = pick(background, now);
-    // next check: the slot's end, or the next minute for `dim`, whichever comes first
-    const toSlot = (1 - progress) * slot * 1000;
-    setTimeout(update, Math.min(toSlot, minute - (now % minute)) + 20);
+    const { image, slot: current, progress, anchor } = pick({ ...config, images }, now);
+    if (reschedule) {
+      // next check: the slot's end, or the next minute for `dim`, whichever comes first
+      const toSlot = (1 - progress) * slot * 1000;
+      setTimeout(update, Math.min(toSlot, minute - (now % minute)) + 20);
+    }
     // a new slot, even with the same image (one image, a repeat across shuffle rounds),
-    // restarts the zoom
-    if (!image || current === shown) {
+    // restarts the zoom; a changed list swaps only if this slot's image changed
+    if (!image || (current === shown && image === shownImage)) {
       return;
     }
     shown = current;
+    shownImage = image;
     // load first, then fade: a slow photo never fades in half-drawn
     const loader = new Image();
     loader.onload = () => {
@@ -94,5 +103,19 @@ export const startBackground = (config: Background) => {
     };
     loader.src = image;
   };
-  update();
+
+  const load = async () => {
+    const res = await fetch('/bg').catch(() => null);
+    if (!res?.ok) {
+      return;
+    }
+    const { photos } = (await res.json()) as { photos: { code: string }[] };
+    images = photos.map((p) => `/bg/${p.code}`);
+    if (!layers.length) {
+      return images.length ? setup() : undefined;
+    }
+    update(false);
+  };
+  onChange(load);
+  load();
 };

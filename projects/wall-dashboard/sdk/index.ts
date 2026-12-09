@@ -49,7 +49,8 @@ export type AppContext<C> = {
   locale: string;
   /** Config resolved for any user — for apps that show several users at once (e.g. routine). */
   configFor(userId: string): C;
-  /** fetch() scoped to this app's server handler: api('events') → /api/<app>/events */
+  /** fetch() scoped to this app's server handler: api('events') → /api/<app>/events. A path
+   *  starting with '/' is a shell route (e.g. '/bg'); either way it sends the user and PIN. */
   api(path: string, init?: RequestInit): Promise<Response>;
   /** Per-app key/value store; every set() is pushed to all screens as topic `<key>`. */
   store: Store;
@@ -116,11 +117,11 @@ export const defineApp =
   });
 
 export type Background = {
-  /** Photos by name: `{ glurak: 'https://…/a.jpg' }`, in rotation order (avoid number-only
-   *  names like '1', JavaScript sorts those first). URLs (JPEG, PNG, WebP, AVIF, GIF) are
-   *  downloaded once into photos/<name>-<code>.jpg next to the database, so a photo stays when
-   *  its host drops it; same-origin paths are used as they are. */
-  images: Record<string, string>;
+  /** Photo URLs by name: `{ glurak: 'https://…/a.jpg' }`, in rotation order (avoid number-only
+   *  names like '1', JavaScript sorts those first). Downloaded once into photos/<name>-<code>.jpg
+   *  next to the database, so a photo stays when its host drops it. The Fotos app adds more
+   *  (by URL or upload) after these. */
+  images?: Record<string, string>;
   /** Minutes per image (default 60; fractions work, e.g. 0.5). The image follows the clock, not a stored state: every
    *  screen shows the same one, and a reload keeps it. */
   every?: number;

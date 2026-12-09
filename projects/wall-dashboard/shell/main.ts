@@ -9,10 +9,6 @@ const apps = dashboard.apps.flatMap((app) => (app.ui ? [{ ...app, ui: app.ui }] 
 document.title = dashboard.title ?? 'Wall';
 document.documentElement.dataset.theme = dashboard.theme ?? 'kids';
 
-if (dashboard.background && Object.keys(dashboard.background.images).length) {
-  startBackground(dashboard.background);
-}
-
 const remembered = (key: string) => {
   try {
     return localStorage.getItem(key);
@@ -59,6 +55,11 @@ source.onopen = () => {
   }
   connected = true;
 };
+
+// photos from the server's list; a parent adding or removing one pushes 'background:photos'
+startBackground(dashboard.background, (reload) =>
+  listeners.set('background:photos', new Set([reload])),
+);
 
 const nav = $(document, '#nav');
 const who = $(document, '#users');
@@ -127,7 +128,8 @@ const show = async () => {
     locale,
     configFor: (userId) => forUser(app.config, userId),
     api: async (path, init) => {
-      const res = await fetch(`/api/${app.id}/${path}`, {
+      // '/…' = a shell route (e.g. /bg for the Fotos app), else the app's own API
+      const res = await fetch(path.startsWith('/') ? path : `/api/${app.id}/${path}`, {
         ...init,
         headers: headers(init?.headers),
       });
