@@ -1,0 +1,9 @@
+#!/bin/sh
+# Typecheck and test before anything leaves the machine (CI only runs on main). Linting is in
+# pre-commit. Bypass (deliberately) with: git push --no-verify
+# Enable once per clone:  git config core.hooksPath .githooks
+set -e
+cd "$(git rev-parse --show-toplevel)"
+# ponytail: checks the working tree, not the pushed commits
+(cd projects/wall-dashboard && npx --no-install tsc && { out=$(npm test 2>&1) || { echo "$out"; exit 1; }; })
+python3 projects/spotify-bridge/test_bridge.py >/dev/null

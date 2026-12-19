@@ -1,8 +1,19 @@
 #!/bin/sh
-# Block secrets/PII from entering history. Bypass (deliberately) with: git commit --no-verify
+# Block secrets/PII from entering history, then lint only the staged files (fast).
+# Bypass (deliberately) with: git commit --no-verify
 # Enable once per clone:  git config core.hooksPath .githooks
-if ! command -v gitleaks >/dev/null 2>&1; then
+set -e
+cd "$(git rev-parse --show-toplevel)"
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks git --staged --redact --verbose
+else
     echo "gitleaks not installed — 'brew install gitleaks' (skipping scan)" >&2
-    exit 0
 fi
-exec gitleaks git --staged --redact --verbose
+
+# ponytail: lints the files as they are on disk, not their staged content
+files=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -n "$files" ] || exit 0
+echo "$files" | tr '\n' '\0' | xargs -0 npx --no-install prettier --check --ignore-unknown --log-level warn
+dash=$(echo "$files" | sed -n 's#^projects/wall-dashboard/##p')
+[ -z "$dash" ] || (cd projects/wall-dashboard &&
+    echo "$dash" | tr '\n' '\0' | xargs -0 npx --no-install biome check --no-errors-on-unmatched --files-ignore-unknown=true)
