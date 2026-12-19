@@ -5,7 +5,13 @@ import { defineApp } from '#sdk';
 import type { Limits } from './limits.ts';
 import { mediaSources, type Station } from './logic.ts';
 
-export type RadioConfig = { stations: Station[]; limits?: Limits };
+export type RadioConfig = {
+  stations: Station[];
+  limits?: Limits;
+  /** The spotify-bridge (projects/spotify-bridge): its address and BRIDGE_TOKEN. Without it,
+   *  Spotify links can't be added. */
+  spotify?: { url: string; token?: string };
+};
 
 const teddy = 'streamtdy.ir-media-tec.com';
 

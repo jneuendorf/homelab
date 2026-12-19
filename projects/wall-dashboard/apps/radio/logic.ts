@@ -5,6 +5,17 @@ export type Station = {
   url: string;
   /** CSP host sources the stream needs: its own host + where it redirects (resolved on add). */
   hosts: string[];
+  /** A Spotify album/playlist (`url` is then its share link): played by the spotify-bridge and
+   *  streamed through this server, so it needs no hosts. */
+  spotify?: string;
+};
+
+/** A Spotify share link (open.spotify.com/…/playlist/<id>) → its URI; null for anything else. */
+export const spotifyUri = (url: string) => {
+  const match = url.match(
+    /^https:\/\/open\.spotify\.com\/(?:intl-[\w-]+\/)?(playlist|album|artist|show|episode|track)\/([A-Za-z0-9]{22})(?:[/?#]|$)/,
+  );
+  return match ? `spotify:${match[1]}:${match[2]}` : null;
 };
 
 // Station hosts → media-src sources. Only stations' own hosts and their redirects get in.

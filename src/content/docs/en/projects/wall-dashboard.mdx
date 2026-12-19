@@ -272,6 +272,74 @@ explains that the domain check is the likely cause.
 The playing tile shows the stream's now-playing text (its ICY `StreamTitle`), read by the server
 every 30 s. Many stations only send their own name there; Die Maus sends the current program.
 
+### Spotify
+
+The add form also takes a Spotify share link (`https://open.spotify.com/playlist/…`, album,
+artist, show). Its tile plays like a station, with the same limits, but the sound comes from the
+**spotify-bridge**: the official Spotify Linux app on a virtual screen and sound card in its own CT,
+signed in to an account of its own. The bridge starts the album or playlist through the app's
+local media-player control (MPRIS, via `playerctl`) and records the sound card as an MP3 stream.
+The dashboard server passes that stream on to the tablet, so the tablet needs no Spotify app and no
+CSP host. The playing tile shows the current artist and title.
+
+- **Only while the radio counts it:** the server streams a Spotify tile only while it counts that
+  tile as playing, so the time windows and the daily budget apply.
+- **Stopping pauses Spotify:** once the last listener leaves (⏹, another station, a forced stop
+  at the limit, a closed tab), the bridge pauses the app. Tapping the same tile again resumes where
+  it stopped; another album or playlist starts from the beginning.
+- **One speaker:** the bridge plays one thing at a time, so two screens on different Spotify tiles
+  hear whichever was tapped last.
+
+**Why this way:** Spotify's web player can't be framed, and its embed plays 30-second previews on
+iOS. The installed app can't be woken from the background, and an app in front would let the kids
+pick anything. The unofficial players (librespot) no longer get audio keys for new accounts.
+**Kids' managed accounts** can't sign in to the desktop app or the web, so the wall gets a regular
+account of its own in the family plan (explicit content can be switched off for it there).
+
+**Setup:** [`install.sh`](/source/projects/spotify-bridge/install.sh) works like
+`install-shell.sh`: it creates the CT (`spotify`, 2 cores / 1.5 GB) if missing, installs the app
+from Spotify's apt repo (signing key pinned to its fingerprint), Xvfb, PulseAudio, ffmpeg and
+`playerctl`, and runs everything as one systemd service under an unprivileged `spotify` user. The
+first run writes a bridge token and a VNC password to `/etc/spotify-bridge.env` (root only).
+
+```bash
+# (host) — create CT 105 if missing, install, (re)start; re-run to update
+/opt/homelab/projects/spotify-bridge/install.sh 105
+# (host) — one-time sign-in: a view-only VNC view for 10 min; scan the app's QR code with your phone
+pct exec 105 -- /opt/spotify-bridge/login.sh
+```
+
+**Sign-in**, once (the account lives in `/home/spotify/.config/spotify` and survives restarts and
+re-runs of `install.sh`):
+
+1. Create a regular account for the wall in the family plan, not a kids' managed account.
+2. Run `login.sh` and open the address it prints (`vnc://<CT-IP>:5900`, e.g. in Finder → Go →
+   Connect to Server on a Mac). The password is `VNC_PASSWORD` in the bridge CT's
+   `/etc/spotify-bridge.env` (`pct exec 105 -- grep VNC_PASSWORD /etc/spotify-bridge.env`). The
+   view only shows the app, it doesn't take clicks or keys.
+3. The app shows a QR code. Don't approve it in the phone's Spotify app: that signs the bridge in
+   to the phone's account. Scan it with the camera, copy the link instead of opening it, and open
+   it in a **private browser tab**. Sign in there with the wall's account and approve.
+4. Once the app shows the wall's account, end `login.sh` with Ctrl-C (it stops by itself after 10
+   min).
+
+Then point the radio at it, in `dashboard.local.ts` and `.env` of the wall-dashboard CT (give the
+bridge CT a fixed address, e.g. a DHCP reservation):
+
+```ts
+radio({ spotify: { url: 'http://192.168.10.x:8080', token: secret('SPOTIFY_BRIDGE_TOKEN') } }),
+```
+
+`SPOTIFY_BRIDGE_TOKEN` is the bridge's `BRIDGE_TOKEN`. To copy it to the dashboard's `.env`
+without printing it:
+
+```bash
+# (host)
+pct exec 105 -- sh -c '. /etc/spotify-bridge.env; echo SPOTIFY_BRIDGE_TOKEN=$BRIDGE_TOKEN' |
+  pct exec 101 -- sh -c 'cat >> /opt/wall-dashboard/.env'
+pct exec 101 -- systemctl restart wall-dashboard
+```
+
 ### Limits
 
 `limits` in the config caps listening for the whole household. There is one speaker, so there is

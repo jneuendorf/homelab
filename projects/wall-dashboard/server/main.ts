@@ -4,6 +4,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { Handler, LogEntry, ServerStore, User } from '#sdk';
 import { pinCheck } from './admin.ts';
 import { loadConfig } from './config.ts';
@@ -213,12 +216,16 @@ const api = async (req: IncomingMessage, res: ServerResponse, appId: string, pat
     }
   }
   const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  // aborts when the screen goes away, so a handler can drop what it fetches for it (a stream)
+  const gone = new AbortController();
+  res.on('close', () => gone.abort());
   const request = new Request(
     new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`),
     {
       method: req.method,
       headers,
       body: hasBody ? await readBody(req) : undefined,
+      signal: gone.signal,
     },
   );
   const response = await handler(request, {
@@ -232,7 +239,11 @@ const api = async (req: IncomingMessage, res: ServerResponse, appId: string, pat
     path,
   });
   res.writeHead(response.status, Object.fromEntries(response.headers));
-  res.end(Buffer.from(await response.arrayBuffer()));
+  if (!response.body) {
+    return res.end();
+  }
+  // streamed, not buffered: a handler may pass on an endless audio stream
+  await pipeline(Readable.fromWeb(response.body as WebReadableStream), res).catch(() => {});
 };
 
 /** /bg: the photo list (GET); parents add by URL (JSON) or upload (the file as the body).
