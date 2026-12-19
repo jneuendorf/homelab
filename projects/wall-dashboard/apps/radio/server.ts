@@ -3,17 +3,28 @@ import type { Handler } from '#sdk';
 import { icyTitle } from './icy.ts';
 import type { RadioConfig } from './index.ts';
 import * as rules from './limits.ts';
-import { probe, type Station } from './logic.ts';
+import { probe, type Station, spotifyUri } from './logic.ts';
+
+/** A request to the spotify-bridge (see projects/spotify-bridge/bridge.py). */
+const bridge = (config: RadioConfig, path: string, signal?: AbortSignal) => {
+  const { url = '', token = '' } = config.spotify ?? {};
+  return fetch(new URL(path, url), { headers: { authorization: `Bearer ${token}` }, signal });
+};
+const spotifyTitle = async (config: RadioConfig) => {
+  const res = await bridge(config, '/now', AbortSignal.timeout(5000));
+  const { artist, title } = (await res.json()) as { artist: string; title: string };
+  return [artist, title].filter(Boolean).join(' – ');
+};
 
 // Now-playing titles, cached so several screens polling the same station open it once a while.
 const titles = new Map<string, { at: number; title: Promise<string> }>();
 const titleTtl = 30_000;
-const nowPlaying = (station: Station) => {
+const nowPlaying = (station: Station, config: RadioConfig) => {
   const hit = titles.get(station.id);
   if (hit && Date.now() - hit.at < titleTtl) {
     return hit.title;
   }
-  const title = icyTitle(station.url).catch(() => '');
+  const title = (station.spotify ? spotifyTitle(config) : icyTitle(station.url)).catch(() => '');
   titles.set(station.id, { at: Date.now(), title });
   return title;
 };
@@ -55,7 +66,7 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     if (!station) {
       return new Response('not found', { status: 404 });
     }
-    return Response.json({ title: await nowPlaying(station) });
+    return Response.json({ title: await nowPlaying(station, ctx.config) });
   }
   const limits = ctx.config.limits ?? {};
   const now = Date.now();
@@ -78,6 +89,28 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     Response.json({ ...view(ctx.config, next, stations), ...extra });
   if (ctx.path === 'limits' && req.method === 'GET') {
     return json(usage);
+  }
+  // A Spotify station's sound, from the bridge. Only while the server counts it as playing, so
+  // the limits apply; leaving (stop, another station, a closed tab) pauses Spotify on the bridge.
+  // ponytail: a screen that ignores the server's stop keeps its open stream; end it on 'stop' if
+  // that ever matters (the radio's own UI always disconnects)
+  if (ctx.path === 'spotify' && req.method === 'GET') {
+    const station = stations.find((s) => s.id === new URL(req.url).searchParams.get('id'));
+    if (!station?.spotify) {
+      return new Response('not found', { status: 404 });
+    }
+    if (usage.play?.station !== station.id) {
+      return new Response('not playing', { status: 403 });
+    }
+    const stream = await bridge(
+      ctx.config,
+      `/stream?uri=${encodeURIComponent(station.spotify)}`,
+      req.signal,
+    );
+    return new Response(stream.body, {
+      status: stream.status,
+      headers: { 'content-type': 'audio/mpeg', 'cache-control': 'no-store' },
+    });
   }
 
   if (req.method !== 'POST') {
@@ -134,6 +167,25 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     const url = text('url', 2000);
     if (!label || !url) {
       return new Response('Name und Adresse fehlen', { status: 400 });
+    }
+    const spotify = spotifyUri(url);
+    if (spotify) {
+      if (!ctx.config.spotify) {
+        return new Response('Spotify ist nicht eingerichtet (spotify in der Radio-Konfiguration)', {
+          status: 422,
+        });
+      }
+      const station = {
+        id: randomUUID(),
+        label,
+        icon: text('icon', 8) || '🎵',
+        url,
+        hosts: [],
+        spotify,
+      };
+      ctx.store.set('stations', [...stations, station]);
+      ctx.log(`＋ Spotify ${station.icon} ${label}`);
+      return new Response(null, { status: 204 });
     }
     let hosts: string[];
     try {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readIcyTitle } from './icy.ts';
 import { radio } from './index.ts';
-import { mediaSources, probe, wildcard } from './logic.ts';
+import { mediaSources, probe, spotifyUri, wildcard } from './logic.ts';
 
 const reply = (status: number, headers: Record<string, string>) =>
   new Response(status === 200 ? 'x' : null, { status, headers });
@@ -64,4 +64,17 @@ test('readIcyTitle reads StreamTitle after metaint audio bytes, across chunks', 
   };
   assert.equal(await readIcyTitle(chunks(), 8), 'Maus - Club');
   assert.equal(await readIcyTitle(chunks(), 200), '');
+});
+
+test('spotifyUri takes share links only', () => {
+  const id = '37i9dQZF1DXcBWIGoYBM5M';
+  assert.equal(
+    spotifyUri(`https://open.spotify.com/playlist/${id}?si=abc`),
+    `spotify:playlist:${id}`,
+  );
+  assert.equal(spotifyUri(`https://open.spotify.com/intl-de/album/${id}`), `spotify:album:${id}`);
+  assert.equal(spotifyUri(`https://open.spotify.com/user/${id}`), null);
+  assert.equal(spotifyUri(`https://open.spotify.com/playlist/${id}x`), null);
+  assert.equal(spotifyUri(`https://evil.example/open.spotify.com/playlist/${id}`), null);
+  assert.equal(spotifyUri('https://radio.example.de/live'), null);
 });

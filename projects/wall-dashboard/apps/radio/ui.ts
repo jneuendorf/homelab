@@ -116,7 +116,10 @@ const play = (station: Station, isRetry = false) => {
   if (!isRetry) {
     retries = 0;
   }
-  audio.src = station.url;
+  // a Spotify station streams through this server (same origin, so no CSP host needed)
+  audio.src = station.spotify
+    ? `/api/radio/spotify?id=${encodeURIComponent(station.id)}`
+    : station.url;
   setStatus('loading');
   audio.play().catch(() => {}); // failures arrive as an 'error' event
 };
@@ -311,7 +314,7 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
                 type="url"
                 required
                 pattern="https://.*"
-                placeholder="https://…/stream.mp3"
+                placeholder="https://…/stream.mp3 oder Spotify-Link"
               />
               <button class="ui-btn ui-btn--primary">＋</button>
               <p class="radio-message">${message}</p>
