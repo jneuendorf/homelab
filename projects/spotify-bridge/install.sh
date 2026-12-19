@@ -42,9 +42,14 @@ in_ct sh -c '
   export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
   printf "Types: deb\nURIs: https://repository.spotify.com\nSuites: stable\nComponents: non-free\nSigned-By: /etc/apt/keyrings/spotify.asc\n" \
     > /etc/apt/sources.list.d/spotify.sources
+  # the package adds its own unpinned source unless this file exists (empty = opt-out)
+  : > /etc/apt/sources.list.d/spotify.list
   apt-get update -qq
   apt-get install -y -qq spotify-client xvfb openbox pulseaudio pulseaudio-utils ffmpeg playerctl \
-    dbus-daemon x11vnc python3 >/dev/null'
+    dbus-daemon x11vnc python3 >/dev/null
+  # ...and trusts its key for every repo; only the pinned keyring above should sign Spotify
+  # ponytail: the package re-adds it on upgrade, so upgrade by re-running this script
+  rm -f /etc/apt/trusted.gpg.d/spotify-*.gpg'
 
 # the app's sign-in lives in /home/spotify/.config/spotify, so it survives re-runs
 in_ct sh -c "id spotify >/dev/null 2>&1 || useradd --create-home --shell /usr/sbin/nologin spotify
