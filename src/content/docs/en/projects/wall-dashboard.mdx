@@ -309,11 +309,35 @@ first run writes a bridge token and a VNC password to `/etc/spotify-bridge.env` 
 pct exec 105 -- /opt/spotify-bridge/login.sh
 ```
 
+**Sign-in**, once (the account lives in `/home/spotify/.config/spotify` and survives restarts and
+re-runs of `install.sh`):
+
+1. Create a regular account for the wall in the family plan, not a kids' managed account.
+2. Run `login.sh` and open the address it prints (`vnc://<CT-IP>:5900`, e.g. in Finder → Go →
+   Connect to Server on a Mac). The password is `VNC_PASSWORD` in the bridge CT's
+   `/etc/spotify-bridge.env` (`pct exec 105 -- grep VNC_PASSWORD /etc/spotify-bridge.env`). The
+   view only shows the app, it doesn't take clicks or keys.
+3. The app shows a QR code. Don't approve it in the phone's Spotify app: that signs the bridge in
+   to the phone's account. Scan it with the camera, copy the link instead of opening it, and open
+   it in a **private browser tab**. Sign in there with the wall's account and approve.
+4. Once the app shows the wall's account, end `login.sh` with Ctrl-C (it stops by itself after 10
+   min).
+
 Then point the radio at it, in `dashboard.local.ts` and `.env` of the wall-dashboard CT (give the
 bridge CT a fixed address, e.g. a DHCP reservation):
 
 ```ts
 radio({ spotify: { url: 'http://192.168.10.x:8080', token: secret('SPOTIFY_BRIDGE_TOKEN') } }),
+```
+
+`SPOTIFY_BRIDGE_TOKEN` is the bridge's `BRIDGE_TOKEN`. To copy it to the dashboard's `.env`
+without printing it:
+
+```bash
+# (host)
+pct exec 105 -- sh -c '. /etc/spotify-bridge.env; echo SPOTIFY_BRIDGE_TOKEN=$BRIDGE_TOKEN' |
+  pct exec 101 -- sh -c 'cat >> /opt/wall-dashboard/.env'
+pct exec 101 -- systemctl restart wall-dashboard
 ```
 
 ### Limits
