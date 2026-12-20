@@ -85,7 +85,7 @@
   border-color: var(--accent);
   background: var(--surface);
 }
-.radio > .radio-message {
+.radio-live > .radio-message {
   margin-top: 0.8em;
 }
 .radio-now {

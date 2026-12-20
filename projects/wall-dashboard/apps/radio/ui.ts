@@ -246,7 +246,6 @@ document.addEventListener('securitypolicyviolation', (event) => {
 export const mount: Mount<RadioConfig> = (el, ctx) => {
   adoptStyle('radio', css);
   let stations: Station[] = [];
-  let message = '';
   let now = { id: '', title: '' }; // now-playing title of the playing station
 
   api = ctx.api;
@@ -330,12 +329,36 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       </button>
     </div>`;
 
+  // Rendered once: re-rendering (limits every 30 s, heartbeats, ⏮ progress) would empty it mid-typing
+  el.innerHTML = html`<div class="radio">
+    <div></div>
+    ${ctx.admin
+      ? raw(
+          html`<form class="radio-add">
+            <input class="ui-input radio-add-icon" name="icon" maxlength="8" placeholder="📻" />
+            <input class="ui-input" name="label" maxlength="40" required placeholder="Name" />
+            <input
+              class="ui-input radio-add-url"
+              name="url"
+              type="url"
+              required
+              pattern="https://.*"
+              placeholder="https://…/stream.mp3 oder Spotify-Link"
+            />
+            <button class="ui-btn ui-btn--primary">＋</button>
+            <p class="radio-message"></p>
+          </form>`,
+        )
+      : ''}
+  </div>`;
+  const live = $(el, '.radio > div');
+
   const render = () => {
     if (status === 'playing' && playing && now.id !== playing.id) {
       now = { id: playing.id, title: '' };
       refresh();
     }
-    el.innerHTML = html`<div class="radio">
+    live.innerHTML = html`<div class="radio-live">
       ${limits?.windows.length ? raw(html`<div class="radio-windows">${strip()}</div>`) : ''}
       <p class="radio-summary">${summary()}</p>
       <div class="radio-grid">
@@ -400,24 +423,6 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
           )
         : ''}
       ${ctx.admin && limits?.configured ? raw(adminLimits()) : ''}
-      ${ctx.admin
-        ? raw(
-            html`<form class="radio-add">
-              <input class="ui-input radio-add-icon" name="icon" maxlength="8" placeholder="📻" />
-              <input class="ui-input" name="label" maxlength="40" required placeholder="Name" />
-              <input
-                class="ui-input radio-add-url"
-                name="url"
-                type="url"
-                required
-                pattern="https://.*"
-                placeholder="https://…/stream.mp3 oder Spotify-Link"
-              />
-              <button class="ui-btn ui-btn--primary">＋</button>
-              <p class="radio-message">${message}</p>
-            </form>`,
-          )
-        : ''}
     </div>`;
   };
 
@@ -472,11 +477,12 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
     const button = $<HTMLButtonElement>(form, 'button');
     button.disabled = true;
     $(form, '.radio-message').textContent = 'Prüfe Sender …';
-    message = await post('add', Object.fromEntries(new FormData(form)));
-    if (message) {
-      button.disabled = false;
-      $(form, '.radio-message').textContent = message;
-    } // success: the 'stations' push re-renders with an empty form
+    const message = await post('add', Object.fromEntries(new FormData(form)));
+    button.disabled = false;
+    $(form, '.radio-message').textContent = message;
+    if (!message) {
+      form.reset(); // the new tile arrives with the 'stations' push
+    }
   };
 
   ctx.subscribe('usage', loadLimits);
