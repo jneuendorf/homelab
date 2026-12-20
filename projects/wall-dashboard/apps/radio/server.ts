@@ -10,23 +10,30 @@ const bridge = (config: RadioConfig, path: string, signal?: AbortSignal) => {
   const { url = '', token = '' } = config.spotify ?? {};
   return fetch(new URL(path, url), { headers: { authorization: `Bearer ${token}` }, signal });
 };
-const spotifyTitle = async (config: RadioConfig) => {
+/** What a Spotify station plays, and whether a restart is still skipping back to track 1. */
+export type SpotifyNow = { title: string; rewinding: boolean; eta: number | null };
+const spotifyNow = async (config: RadioConfig): Promise<SpotifyNow> => {
   const res = await bridge(config, '/now', AbortSignal.timeout(5000));
-  const { artist, title } = (await res.json()) as { artist: string; title: string };
-  return [artist, title].filter(Boolean).join(' – ');
+  const now = (await res.json()) as { artist: string; title: string } & Omit<SpotifyNow, 'title'>;
+  const title = [now.artist, now.title].filter(Boolean).join(' – ');
+  return { title, rewinding: now.rewinding, eta: now.eta };
 };
 
 // Now-playing titles, cached so several screens polling the same station open it once a while.
+// Not for Spotify: the bridge answers from the app, and a restart needs its progress fresh.
 const titles = new Map<string, { at: number; title: Promise<string> }>();
 const titleTtl = 30_000;
 const nowPlaying = (station: Station, config: RadioConfig) => {
+  if (station.spotify) {
+    return spotifyNow(config).catch(() => ({ title: '', rewinding: false, eta: null }));
+  }
   const hit = titles.get(station.id);
   if (hit && Date.now() - hit.at < titleTtl) {
-    return hit.title;
+    return hit.title.then((title) => ({ title }));
   }
-  const title = (station.spotify ? spotifyTitle(config) : icyTitle(station.url)).catch(() => '');
+  const title = icyTitle(station.url).catch(() => '');
   titles.set(station.id, { at: Date.now(), title });
-  return title;
+  return title.then((title) => ({ title }));
 };
 
 // The radio's limits view: what's blocked and when the playing station stops. Screens re-read it
@@ -66,7 +73,7 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     if (!station) {
       return new Response('not found', { status: 404 });
     }
-    return Response.json({ title: await nowPlaying(station, ctx.config) });
+    return Response.json(await nowPlaying(station, ctx.config));
   }
   const limits = ctx.config.limits ?? {};
   const now = Date.now();
@@ -95,7 +102,8 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
   // ponytail: a screen that ignores the server's stop keeps its open stream; end it on 'stop' if
   // that ever matters (the radio's own UI always disconnects)
   if (ctx.path === 'spotify' && req.method === 'GET') {
-    const station = stations.find((s) => s.id === new URL(req.url).searchParams.get('id'));
+    const query = new URL(req.url).searchParams;
+    const station = stations.find((s) => s.id === query.get('id'));
     if (!station?.spotify) {
       return new Response('not found', { status: 404 });
     }
@@ -104,7 +112,7 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     }
     const stream = await bridge(
       ctx.config,
-      `/stream?uri=${encodeURIComponent(station.spotify)}`,
+      `/stream?uri=${encodeURIComponent(station.spotify)}${query.has('restart') ? '&restart=1' : ''}`,
       req.signal,
     );
     return new Response(stream.body, {
