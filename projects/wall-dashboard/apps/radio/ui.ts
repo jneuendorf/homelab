@@ -2,7 +2,7 @@ import type { Mount } from '#sdk';
 import { $, adoptStyle, html, raw } from '#sdk/utils';
 import type { RadioConfig } from './index.ts';
 import type { Block } from './limits.ts';
-import type { Station } from './logic.ts';
+import { type Station, visibleFor } from './logic.ts';
 import type { LimitsView, SpotifyNow } from './server.ts';
 import css from './ui.css';
 
@@ -321,6 +321,10 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
     }
     return { idle: '', loading: 'Verbinde …', playing: '🔊', error: '⚠️ nicht erreichbar' }[status];
   };
+  const owner = (id?: string) => {
+    const u = ctx.users.find((x) => x.id === id);
+    return u ? (u.avatar ?? u.name) : '👥';
+  };
   const adminLimits = () =>
     html`<div class="radio-limits">
       <button class="ui-btn" data-limit="extend">＋15 Min</button>
@@ -345,6 +349,16 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
               pattern="https://.*"
               placeholder="https://…/stream.mp3 oder Spotify-Link"
             />
+            ${ctx.users.length
+              ? raw(
+                  html`<select class="ui-input" name="user" aria-label="Für">
+                    <option value="">Alle</option>
+                    ${ctx.users.map((u) =>
+                      raw(html`<option value="${u.id}">${u.avatar ?? ''} ${u.name}</option>`),
+                    )}
+                  </select>`,
+                )
+              : ''}
             <button class="ui-btn ui-btn--primary">＋</button>
             <p class="radio-message"></p>
           </form>`,
@@ -362,7 +376,7 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       ${limits?.windows.length ? raw(html`<div class="radio-windows">${strip()}</div>`) : ''}
       <p class="radio-summary">${summary()}</p>
       <div class="radio-grid">
-        ${stations.map((s) =>
+        ${visibleFor(stations, ctx.user?.id ?? null, ctx.admin).map((s) =>
           raw(
             html`<div class="radio-tile">
               <button
@@ -391,6 +405,17 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
                       ${restarting?.id === s.id
                         ? raw(html`<span class="radio-spinner" aria-hidden="true"></span>`)
                         : '⏮'}
+                    </button>`,
+                  )
+                : ''}
+              ${ctx.admin && ctx.users.length
+                ? raw(
+                    html`<button
+                      class="ui-chip radio-owner"
+                      data-assign="${s.id}"
+                      aria-label="${s.label}: für wen"
+                    >
+                      ${owner(s.user)}
                     </button>`,
                   )
                 : ''}
@@ -461,6 +486,13 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
     }
     if (target?.dataset.limit) {
       return send(target.dataset.limit).then(sync);
+    }
+    // the owner chip cycles everyone → each member → everyone
+    const assign = stations.find((s) => s.id === target?.dataset.assign);
+    if (assign) {
+      const ids = ['', ...ctx.users.map((u) => u.id)];
+      const next = ids[(ids.indexOf(assign.user ?? '') + 1) % ids.length];
+      return post('assign', { id: assign.id, user: next });
     }
     const removeId = target?.dataset.remove;
     if (removeId && confirm('Sender entfernen?')) {

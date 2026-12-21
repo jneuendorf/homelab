@@ -138,3 +138,10 @@
   opacity: 0.5;
   text-decoration: line-through;
 }
+
+/* admins: whose tile it is (👥 everyone); a tap passes it on to the next member */
+.radio-owner {
+  position: absolute;
+  bottom: 0.2em;
+  right: 0.2em;
+}

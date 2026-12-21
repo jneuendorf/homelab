@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { Handler } from '#sdk';
+import { type Handler, membersOf } from '#sdk';
 import { icyTitle } from './icy.ts';
 import type { RadioConfig } from './index.ts';
 import * as rules from './limits.ts';
@@ -176,6 +176,8 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
     if (!label || !url) {
       return new Response('Name und Adresse fehlen', { status: 400 });
     }
+    // for one member only (else everyone); an unknown id falls back to everyone
+    const user = membersOf(ctx.users).find((u) => u.id === body.user)?.id;
     const spotify = spotifyUri(url);
     if (spotify) {
       if (!ctx.config.spotify) {
@@ -190,6 +192,7 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
         url,
         hosts: [],
         spotify,
+        user,
       };
       ctx.store.set('stations', [...stations, station]);
       ctx.log(`＋ Spotify ${station.icon} ${label}`);
@@ -203,9 +206,17 @@ const handler: Handler<RadioConfig> = async (req, ctx) => {
       const own = error instanceof Error && error.name === 'Error';
       return new Response(own ? error.message : 'Sender nicht erreichbar', { status: 422 });
     }
-    const station = { id: randomUUID(), label, icon: text('icon', 8) || '📻', url, hosts };
+    const station = { id: randomUUID(), label, icon: text('icon', 8) || '📻', url, hosts, user };
     ctx.store.set('stations', [...stations, station]);
     ctx.log(`＋ Sender ${station.icon} ${label}`);
+    return new Response(null, { status: 204 });
+  }
+  if (ctx.path === 'assign') {
+    const user = membersOf(ctx.users).find((u) => u.id === body.user)?.id;
+    ctx.store.set(
+      'stations',
+      stations.map((s) => (s.id === body.id ? { ...s, user } : s)),
+    );
     return new Response(null, { status: 204 });
   }
   if (ctx.path === 'remove') {
