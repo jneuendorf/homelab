@@ -257,10 +257,12 @@ keypad.onclick = async (event) => {
     entry = key === '⌫' ? entry.slice(0, -1) : (entry + key).slice(0, 8);
     return showEntry();
   }
-  const res = await fetch('/api/unlock', { method: 'POST', headers: { 'x-pin': entry } });
-  if (!res.ok) {
+  const res = await fetch('/api/unlock', { method: 'POST', headers: { 'x-pin': entry } }).catch(
+    () => null,
+  );
+  if (!res?.ok) {
     entry = '';
-    return showEntry(`✕ ${await res.text()}`);
+    return showEntry(`✕ ${res ? await res.text() : 'Server nicht erreichbar'}`);
   }
   pin = entry;
   keypad.close();

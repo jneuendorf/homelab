@@ -90,5 +90,7 @@ ip="$(in_ct hostname -I | awk '{print $1}')"
 log "spotify-bridge running in CT $container_id on http://$ip:8080"
 in_ct test -d /home/spotify/.config/spotify/Users ||
   log "not signed in yet: pct exec $container_id -- $app_dir/login.sh"
+in_ct test -e /home/spotify/.config/spotify-bridge/webapi.json ||
+  log "optional, for an instant ⏮: pct exec $container_id -- runuser -u spotify -- python3 $app_dir/bridge.py webapi-login"
 log "wall-dashboard: SPOTIFY_BRIDGE_TOKEN=<BRIDGE_TOKEN from CT $container_id:$env_file> in its .env, and"
 log "  radio({ spotify: { url: 'http://$ip:8080', token: secret('SPOTIFY_BRIDGE_TOKEN') } }) in dashboard.local.ts"

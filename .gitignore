@@ -11,3 +11,6 @@ npm-debug.log*
 .env.production
 # macOS
 .DS_Store
+
+# Python bytecode (e.g. from test_bridge.py)
+__pycache__/

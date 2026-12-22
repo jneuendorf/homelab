@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readIcyTitle } from './icy.ts';
 import { radio } from './index.ts';
-import { mediaSources, probe, spotifyUri, wildcard } from './logic.ts';
+import { mediaSources, probe, spotifyUri, visibleFor, wildcard } from './logic.ts';
 
 const reply = (status: number, headers: Record<string, string>) =>
   new Response(status === 200 ? 'x' : null, { status, headers });
@@ -77,4 +77,13 @@ test('spotifyUri takes share links only', () => {
   assert.equal(spotifyUri(`https://open.spotify.com/playlist/${id}x`), null);
   assert.equal(spotifyUri(`https://evil.example/open.spotify.com/playlist/${id}`), null);
   assert.equal(spotifyUri('https://radio.example.de/live'), null);
+});
+
+test('visibleFor: shared tiles for all, own tiles only for their member, all for admins', () => {
+  const s = (id: string, user?: string) => ({ id, label: id, icon: '', url: '', hosts: [], user });
+  const all = [s('shared'), s('ida', 'ida'), s('ben', 'ben')];
+  const ids = (list: { id: string }[]) => list.map((x) => x.id);
+  assert.deepEqual(ids(visibleFor(all, 'ida', false)), ['shared', 'ida']);
+  assert.deepEqual(ids(visibleFor(all, null, false)), ['shared']);
+  assert.deepEqual(ids(visibleFor(all, null, true)), ['shared', 'ida', 'ben']);
 });

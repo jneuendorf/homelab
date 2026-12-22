@@ -285,8 +285,12 @@ CSP host. The playing tile shows the current artist and title.
 - **Only while the radio counts it:** the server streams a Spotify tile only while it counts that
   tile as playing, so the time windows and the daily budget apply.
 - **Stopping pauses Spotify:** once the last listener leaves (⏹, another station, a forced stop
-  at the limit, a closed tab), the bridge pauses the app. Tapping the same tile again resumes where
-  it stopped; another album or playlist starts from the beginning.
+  at the limit, a closed tab), the bridge pauses the app. Tapping a tile resumes where its album or
+  playlist stopped, even after other tiles played (the app remembers each one).
+- **⏮ from the beginning:** the small ⏮ on a Spotify tile starts it from its first track. With
+  the optional Web API sign-in (below) that's instant. Without it, the bridge skips back track by
+  track (about 0.4 s per track, muted), and the tile shows a spinner and plays a rewind sound
+  meanwhile; for albums it also shows the remaining seconds (playlists can't be estimated).
 - **One speaker:** the bridge plays one thing at a time, so two screens on different Spotify tiles
   hear whichever was tapped last.
 
@@ -339,6 +343,26 @@ pct exec 105 -- sh -c '. /etc/spotify-bridge.env; echo SPOTIFY_BRIDGE_TOKEN=$BRI
   pct exec 101 -- sh -c 'cat >> /opt/wall-dashboard/.env'
 pct exec 101 -- systemctl restart wall-dashboard
 ```
+
+**Web API (optional, for an instant ⏮):** the desktop app can't be told to start at track 1, but
+Spotify's Web API can. It needs a developer app; create it as the wall account, so it is its own
+user (development mode allows a few users and needs Premium, which the family plan has):
+
+1. Sign in to [developer.spotify.com](https://developer.spotify.com/dashboard) with the wall
+   account and create an app: any name, redirect URI `http://127.0.0.1:8888/callback`, Web API.
+   Copy its client ID (not secret; no client secret is needed).
+2. Sign the bridge in. The script asks for the client ID, prints a sign-in link to open in a
+   private browser tab (sign in as the wall account and agree), and then wants the address the
+   browser fails to load afterwards (`127.0.0.1…`; that's expected):
+
+   ```bash
+   # (host)
+   pct exec 105 -- runuser -u spotify -- python3 /opt/spotify-bridge/bridge.py webapi-login
+   ```
+
+It keeps the sign-in in `/home/spotify/.config/spotify-bridge/webapi.json` (refreshing it
+itself) and lists the account's Spotify devices to show it works. If the Web API fails later, ⏮
+falls back to skipping back, and the bridge's journal says why.
 
 ### Limits
 

@@ -8,7 +8,13 @@ export type Station = {
   /** A Spotify album/playlist (`url` is then its share link): played by the spotify-bridge and
    *  streamed through this server, so it needs no hosts. */
   spotify?: string;
+  /** Shown only while this member is selected (admins see every tile); unset: everyone. */
+  user?: string;
 };
+
+/** The tiles a screen shows: the family view and each member see the shared ones plus their own. */
+export const visibleFor = (stations: Station[], userId: string | null, admin: boolean) =>
+  stations.filter((s) => admin || !s.user || s.user === userId);
 
 /** A Spotify share link (open.spotify.com/…/playlist/<id>) → its URI; null for anything else. */
 export const spotifyUri = (url: string) => {

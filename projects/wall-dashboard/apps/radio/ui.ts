@@ -2,8 +2,8 @@ import type { Mount } from '#sdk';
 import { $, adoptStyle, html, raw } from '#sdk/utils';
 import type { RadioConfig } from './index.ts';
 import type { Block } from './limits.ts';
-import type { Station } from './logic.ts';
-import type { LimitsView } from './server.ts';
+import { type Station, visibleFor } from './logic.ts';
+import type { LimitsView, SpotifyNow } from './server.ts';
 import css from './ui.css';
 
 // Module state outlives unmount: the radio keeps playing in other apps, and a floating stop
@@ -78,6 +78,7 @@ const setStatus = (next: typeof status) => {
     retryTimer = setTimeout(retry, retryMs);
   }
   if (next === 'error' || next === 'idle') {
+    endRestart();
     if (beatTimer) {
       send('stop')
         .then(sync)
@@ -100,17 +101,93 @@ const disconnect = () => {
   audio.removeAttribute('src');
   audio.load(); // drops the connection; a paused live stream would keep buffering
 };
-/** A tap: ask the server first (limits), then play. */
-const start = async (station: Station) => {
+// A tape-rewind warble, made in the browser (no sound file). unlock() must run in the tap itself:
+// Safari only lets a tap start sound. Tune pitch, wobble and volume here.
+const rewindSound = (() => {
+  let context: AudioContext | undefined;
+  let nodes: OscillatorNode[] = [];
+  return {
+    unlock() {
+      const legacy = window as unknown as { webkitAudioContext?: typeof AudioContext };
+      const Context = window.AudioContext ?? legacy.webkitAudioContext;
+      context ??= new Context();
+      context.resume();
+    },
+    start() {
+      if (!context || nodes.length) {
+        return;
+      }
+      const tone = context.createOscillator();
+      tone.type = 'sawtooth';
+      tone.frequency.value = 700;
+      const wobble = context.createOscillator();
+      wobble.frequency.value = 7;
+      const depth = context.createGain();
+      depth.gain.value = 250;
+      wobble.connect(depth).connect(tone.frequency);
+      const soft = context.createBiquadFilter();
+      soft.frequency.value = 1500;
+      const volume = context.createGain();
+      volume.gain.value = 0.08;
+      tone.connect(soft).connect(volume).connect(context.destination);
+      nodes = [tone, wobble];
+      for (const node of nodes) {
+        node.start();
+      }
+    },
+    stop() {
+      for (const node of nodes) {
+        node.stop();
+      }
+      nodes = [];
+    },
+  };
+})();
+
+// "From the beginning" on a Spotify tile. Without the Web API the bridge skips back track by
+// track (seconds, for long albums tens of seconds), so the tile spins and the rewind sound plays
+// for as long as the bridge says it's rewinding (asked every second).
+let restarting: { id: string; since: number; rewinding: boolean; eta: number | null } | null = null;
+let restartTimer: ReturnType<typeof setInterval> | undefined;
+const endRestart = () => {
+  restarting = null;
+  clearInterval(restartTimer);
+  rewindSound.stop();
+  rerender();
+};
+const pollRestart = async () => {
+  const current = restarting;
+  const res = current && (await api(`now?id=${encodeURIComponent(current.id)}`).catch(() => null));
+  if (!current || restarting !== current || !res?.ok) {
+    return;
+  }
+  const now = (await res.json()) as Partial<SpotifyNow>;
+  current.rewinding = Boolean(now.rewinding);
+  current.eta = now.eta ?? null;
+  if (current.rewinding) {
+    rewindSound.start();
+  } else if (Date.now() - current.since > 2500) {
+    return endRestart(); // done, or never needed (the Web API starts at track 1 at once)
+  }
+  rerender();
+};
+
+/** A tap: ask the server first (limits), then play. `restart`: a Spotify station from its start. */
+const start = async (station: Station, restart = false) => {
   const view = await send('play', { station: station.id }).then(sync);
   if (!view || view.stations[station.id]) {
     return; // blocked: the tile now says why
   }
-  play(station);
+  endRestart();
+  if (restart) {
+    restarting = { id: station.id, since: Date.now(), rewinding: false, eta: null };
+    restartTimer = setInterval(pollRestart, 1000);
+  }
+  play(station, false, restart);
   clearInterval(beatTimer);
   beatTimer = setInterval(heartbeat, beatMs);
 };
-const play = (station: Station, isRetry = false) => {
+const play = (station: Station, isRetry = false, restart = false) => {
   playing = station;
   blocked = false;
   if (!isRetry) {
@@ -118,7 +195,7 @@ const play = (station: Station, isRetry = false) => {
   }
   // a Spotify station streams through this server (same origin, so no CSP host needed)
   audio.src = station.spotify
-    ? `/api/radio/spotify?id=${encodeURIComponent(station.id)}`
+    ? `/api/radio/spotify?id=${encodeURIComponent(station.id)}${restart ? '&restart' : ''}`
     : station.url;
   setStatus('loading');
   audio.play().catch(() => {}); // failures arrive as an 'error' event
@@ -169,7 +246,6 @@ document.addEventListener('securitypolicyviolation', (event) => {
 export const mount: Mount<RadioConfig> = (el, ctx) => {
   adoptStyle('radio', css);
   let stations: Station[] = [];
-  let message = '';
   let now = { id: '', title: '' }; // now-playing title of the playing station
 
   api = ctx.api;
@@ -235,11 +311,19 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       // the summary already says why everything is closed; the tile only names its own reason
       return !block ? '' : limits?.blocked ? '🔒' : reasonText(block);
     }
+    if (restarting?.id === s.id) {
+      const eta = restarting.eta == null ? '' : ` · ~${Math.ceil(restarting.eta)} s`;
+      return `⏮ zurück zum Anfang${eta}`;
+    }
     const left = warning();
     if (status === 'playing' && left != null) {
       return `⏳ noch ${left} Min`;
     }
     return { idle: '', loading: 'Verbinde …', playing: '🔊', error: '⚠️ nicht erreichbar' }[status];
+  };
+  const owner = (id?: string) => {
+    const u = ctx.users.find((x) => x.id === id);
+    return u ? (u.avatar ?? u.name) : '👥';
   };
   const adminLimits = () =>
     html`<div class="radio-limits">
@@ -249,16 +333,50 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
       </button>
     </div>`;
 
+  // Rendered once: re-rendering (limits every 30 s, heartbeats, ⏮ progress) would empty it mid-typing
+  el.innerHTML = html`<div class="radio">
+    <div></div>
+    ${ctx.admin
+      ? raw(
+          html`<form class="radio-add">
+            <input class="ui-input radio-add-icon" name="icon" maxlength="8" placeholder="📻" />
+            <input class="ui-input" name="label" maxlength="40" required placeholder="Name" />
+            <input
+              class="ui-input radio-add-url"
+              name="url"
+              type="url"
+              required
+              pattern="https://.*"
+              placeholder="https://…/stream.mp3 oder Spotify-Link"
+            />
+            ${ctx.users.length
+              ? raw(
+                  html`<select class="ui-input" name="user" aria-label="Für">
+                    <option value="">Alle</option>
+                    ${ctx.users.map((u) =>
+                      raw(html`<option value="${u.id}">${u.avatar ?? ''} ${u.name}</option>`),
+                    )}
+                  </select>`,
+                )
+              : ''}
+            <button class="ui-btn ui-btn--primary">＋</button>
+            <p class="radio-message"></p>
+          </form>`,
+        )
+      : ''}
+  </div>`;
+  const live = $(el, '.radio > div');
+
   const render = () => {
     if (status === 'playing' && playing && now.id !== playing.id) {
       now = { id: playing.id, title: '' };
       refresh();
     }
-    el.innerHTML = html`<div class="radio">
+    live.innerHTML = html`<div class="radio-live">
       ${limits?.windows.length ? raw(html`<div class="radio-windows">${strip()}</div>`) : ''}
       <p class="radio-summary">${summary()}</p>
       <div class="radio-grid">
-        ${stations.map((s) =>
+        ${visibleFor(stations, ctx.user?.id ?? null, ctx.admin).map((s) =>
           raw(
             html`<div class="radio-tile">
               <button
@@ -274,6 +392,33 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
                   ? raw(html`<span class="radio-now">${now.title}</span>`)
                   : ''}
               </button>
+              ${s.spotify
+                ? raw(
+                    html`<button
+                      class="ui-chip radio-restart"
+                      data-restart="${s.id}"
+                      aria-label="${s.label} von vorn"
+                      ${(playing?.id !== s.id && limits?.stations[s.id]) || restarting?.id === s.id
+                        ? raw('disabled')
+                        : ''}
+                    >
+                      ${restarting?.id === s.id
+                        ? raw(html`<span class="radio-spinner" aria-hidden="true"></span>`)
+                        : '⏮'}
+                    </button>`,
+                  )
+                : ''}
+              ${ctx.admin && ctx.users.length
+                ? raw(
+                    html`<button
+                      class="ui-chip radio-owner"
+                      data-assign="${s.id}"
+                      aria-label="${s.label}: für wen"
+                    >
+                      ${owner(s.user)}
+                    </button>`,
+                  )
+                : ''}
               ${ctx.admin
                 ? raw(
                     html`<button
@@ -303,24 +448,6 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
           )
         : ''}
       ${ctx.admin && limits?.configured ? raw(adminLimits()) : ''}
-      ${ctx.admin
-        ? raw(
-            html`<form class="radio-add">
-              <input class="ui-input radio-add-icon" name="icon" maxlength="8" placeholder="📻" />
-              <input class="ui-input" name="label" maxlength="40" required placeholder="Name" />
-              <input
-                class="ui-input radio-add-url"
-                name="url"
-                type="url"
-                required
-                pattern="https://.*"
-                placeholder="https://…/stream.mp3 oder Spotify-Link"
-              />
-              <button class="ui-btn ui-btn--primary">＋</button>
-              <p class="radio-message">${message}</p>
-            </form>`,
-          )
-        : ''}
     </div>`;
   };
 
@@ -352,8 +479,20 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
     if (station) {
       return playing?.id === station.id && status !== 'error' ? stop() : start(station);
     }
+    const restart = stations.find((s) => s.id === target?.dataset.restart);
+    if (restart) {
+      rewindSound.unlock();
+      return start(restart, true);
+    }
     if (target?.dataset.limit) {
       return send(target.dataset.limit).then(sync);
+    }
+    // the owner chip cycles everyone → each member → everyone
+    const assign = stations.find((s) => s.id === target?.dataset.assign);
+    if (assign) {
+      const ids = ['', ...ctx.users.map((u) => u.id)];
+      const next = ids[(ids.indexOf(assign.user ?? '') + 1) % ids.length];
+      return post('assign', { id: assign.id, user: next });
     }
     const removeId = target?.dataset.remove;
     if (removeId && confirm('Sender entfernen?')) {
@@ -370,11 +509,12 @@ export const mount: Mount<RadioConfig> = (el, ctx) => {
     const button = $<HTMLButtonElement>(form, 'button');
     button.disabled = true;
     $(form, '.radio-message').textContent = 'Prüfe Sender …';
-    message = await post('add', Object.fromEntries(new FormData(form)));
-    if (message) {
-      button.disabled = false;
-      $(form, '.radio-message').textContent = message;
-    } // success: the 'stations' push re-renders with an empty form
+    const message = await post('add', Object.fromEntries(new FormData(form)));
+    button.disabled = false;
+    $(form, '.radio-message').textContent = message;
+    if (!message) {
+      form.reset(); // the new tile arrives with the 'stations' push
+    }
   };
 
   ctx.subscribe('usage', loadLimits);
