@@ -3,10 +3,12 @@
 #   blkid            or      lsblk -o NAME,FSTYPE,UUID,LABEL
 #
 # <file system>                 <mount point>     <type> <options>               <dump> <pass>
-UUID=XXXX-XXXX                  /mnt/ssd-onsite   exfat  defaults,nofail         0 0
+UUID=XXXX-XXXX                  /mnt/ssd-onsite   exfat  defaults,nofail,x-systemd.before=pve-guests.service,x-systemd.device-timeout=30s  0 0
 UUID=xxxxxxxx-xxxx-xxxx-xxxx-x  /mnt/ssd-offsite  ext4   defaults,noauto,nofail  0 2
 #
 # onsite SSD (always plugged):  nofail        → auto-mounts when present, never blocks boot if absent
+#   x-systemd.before=pve-guests.service → guests start only after the SSD is mounted (they bind-mount it);
+#   x-systemd.device-timeout=30s        → ...or after 30 s, if it isn't plugged in
 # offsite SSD (rotates out):    noauto,nofail → only mounts on demand (`mount /mnt/ssd-offsite`) when docked
 #
 # Apply without rebooting:  systemctl daemon-reload && mount -a

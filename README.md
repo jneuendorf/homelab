@@ -24,7 +24,7 @@ Requires Node ≥ 22. Built with **Astro 7.3** + `@astrojs/mdx`.
 | `src/pages/source/[...path].astro` | Full-file viewer for everything under `scripts/` and `config/`                          |
 | `scripts/phaseN-*/`                | The executable, idempotent host scripts, grouped by roadmap phase                       |
 | `scripts/run-phase.sh`             | Run a whole phase end-to-end on the host                                                |
-| `scripts/deploy.sh`                | Copy scripts + config to the Proxmox host                                               |
+| `scripts/deploy.sh`                | Copy scripts, config + projects (all or the named ones) to the Proxmox host             |
 | `config/`                          | Config templates (sanoid, fstab, Backrest notification hook)                            |
 
 ### Embedding code in the docs
@@ -51,7 +51,8 @@ glossary, and the UPS guide; the rest fall back to English.
 ### Running the scripts (phase by phase)
 
 ```bash
-./scripts/deploy.sh root@YOUR_HOST      # copy scripts + config to the host
+./scripts/deploy.sh root@YOUR_HOST      # copy scripts, config + all projects to the host
+./scripts/deploy.sh root@YOUR_HOST jellyfin   # ...or only the projects you name
 # then, on the host:
 /opt/homelab/scripts/run-phase.sh 1     # Phase 1 — Harden (ZFS + UPS)
 /opt/homelab/scripts/run-phase.sh 2     # Phase 2 — Data Safety (ZFS snapshots)
