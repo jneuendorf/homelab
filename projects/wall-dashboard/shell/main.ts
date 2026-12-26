@@ -215,13 +215,15 @@ const lock = () => {
     selectUser(null);
   }
 };
-document.addEventListener('pointerdown', () => {
+const active = () => {
   if (!pin) {
     return;
   }
   clearTimeout(idleTimer);
   idleTimer = setTimeout(lock, idleMs);
-});
+};
+document.addEventListener('pointerdown', active);
+document.addEventListener('input', active); // typing counts too, e.g. a long edit of the Heizplan
 
 const keypad = document.createElement('dialog');
 keypad.className = 'ui-dialog keypad';
