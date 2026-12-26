@@ -149,8 +149,8 @@ If it stays at about 899 GB, the datasets are missing. Check the free space on t
 
 ## Preventing a repeat
 
-- **Correct the guide:** `src/content/docs/en/05-backup-automation-backrest.mdx` tells readers to mount
-  only `/rpool/bulk`.
+- **The guide is corrected:** `src/content/docs/en/05-backup-automation-backrest.mdx` now mounts every
+  dataset, compares the file counts, and asks for a test restore from each dataset.
 - **Every new dataset under `rpool/bulk` needs its own mount point,** including a future
   `guest-exports` if it becomes a dataset.
 - **Test-restore from every source,** not just one.
