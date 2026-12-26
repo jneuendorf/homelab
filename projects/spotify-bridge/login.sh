@@ -2,6 +2,7 @@
 # One-time Spotify sign-in: a view-only VNC view of the app for 10 minutes, to scan its QR code.
 # Run as root in the CT:  pct exec <ctid> -- /opt/spotify-bridge/login.sh
 set -euo pipefail
+# shellcheck source=/dev/null
 . /etc/spotify-bridge.env
 auth="$(mktemp)"
 trap 'rm -f "$auth"' EXIT

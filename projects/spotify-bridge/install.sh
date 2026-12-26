@@ -27,13 +27,13 @@ if pct status "$container_id" &>/dev/null; then
 else
   "$script_dir/../../scripts/phase3-services/create-lxc.sh" "$container_id" spotify 2 1536 6
 fi
-pct status "$container_id" | grep -q running || pct start "$container_id"
+grep -q running < <(pct status "$container_id") || pct start "$container_id"
 for _ in $(seq 30); do in_ct getent hosts deb.debian.org >/dev/null && break; sleep 1; done
 in_ct getent hosts deb.debian.org >/dev/null || die "CT $container_id can't resolve deb.debian.org"
 
 curl -fsSL "$spotify_key_url" -o "$work/spotify.asc"
-gpg --homedir "$work" --show-keys --with-colons "$work/spotify.asc" 2>/dev/null |
-  grep -q "^fpr:*$spotify_key:" || die "Spotify's key doesn't match $spotify_key"
+grep -q "^fpr:*$spotify_key:" < <(gpg --homedir "$work" --show-keys --with-colons "$work/spotify.asc" 2>/dev/null) ||
+  die "Spotify's key doesn't match $spotify_key"
 in_ct install -d /etc/apt/keyrings
 pct push "$container_id" "$work/spotify.asc" /etc/apt/keyrings/spotify.asc
 log "installing the Spotify app, virtual screen + sound, ffmpeg, playerctl, x11vnc"

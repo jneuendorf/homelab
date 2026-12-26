@@ -34,7 +34,7 @@ for svc in pve-ha-lrm pve-ha-crm corosync; do
 done
 
 # 5. weekly ZFS scrub via systemd timer; retire the packaged monthly cron scrub
-if systemctl list-unit-files 'zfs-scrub-weekly@.timer' | grep -q zfs-scrub-weekly; then
+if grep -q zfs-scrub-weekly < <(systemctl list-unit-files 'zfs-scrub-weekly@.timer'); then
   systemctl disable --now "zfs-scrub-monthly@${POOL}.timer" >/dev/null 2>&1 || true
   systemctl enable  --now "zfs-scrub-weekly@${POOL}.timer"  >/dev/null 2>&1
   log "zfs-scrub-weekly@${POOL}.timer enabled"

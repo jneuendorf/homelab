@@ -19,6 +19,10 @@ else
 fi
 
 # The Debian package auto-enables sanoid.timer (every 15 min) — just confirm + seed the first snapshots.
-systemctl list-timers 'sanoid*' --no-pager | grep -q sanoid && log "sanoid.timer scheduled" || log "note: enable sanoid.timer if your packaging didn't"
+if grep -q sanoid < <(systemctl list-timers 'sanoid*' --no-pager); then
+  log "sanoid.timer scheduled"
+else
+  log "note: enable sanoid.timer if your packaging didn't"
+fi
 sanoid --cron --verbose || true   # take what's due + prune now (safe to run anytime)
 log "done — verify with: zfs list -rt snapshot rpool/bulk"

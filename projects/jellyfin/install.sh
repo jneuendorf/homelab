@@ -40,18 +40,18 @@ fi
 # Pass only the film folder, not a whole drive with photos and documents. Mounting the subfolder also means that
 # with the drive missing the CT refuses to start, instead of Jellyfin seeing an empty library.
 mount="$film_dir,mp=$media_dir,ro=1"
-if ! pct config "$container_id" | grep -qxF "mp0: $mount"; then
+if ! grep -qxF "mp0: $mount" < <(pct config "$container_id"); then
   log "mounting $film_dir → CT $container_id:$media_dir (read-only)"
-  if pct status "$container_id" | grep -q running; then pct shutdown "$container_id"; fi
+  if grep -q running < <(pct status "$container_id"); then pct shutdown "$container_id"; fi
   pct set "$container_id" --mp0 "$mount"
 fi
-pct status "$container_id" | grep -q running || pct start "$container_id"
+grep -q running < <(pct status "$container_id") || pct start "$container_id"
 for _ in $(seq 30); do in_ct getent hosts deb.debian.org >/dev/null && break; sleep 1; done
 in_ct getent hosts deb.debian.org >/dev/null || die "CT $container_id can't resolve deb.debian.org"
 
 curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key -o "$work/jellyfin.asc"
-gpg --homedir "$work" --show-keys --with-colons "$work/jellyfin.asc" 2>/dev/null |
-  grep -q "^fpr:*$jellyfin_key:" || die "Jellyfin's key doesn't match $jellyfin_key"
+grep -q "^fpr:*$jellyfin_key:" < <(gpg --homedir "$work" --show-keys --with-colons "$work/jellyfin.asc" 2>/dev/null) ||
+  die "Jellyfin's key doesn't match $jellyfin_key"
 in_ct install -d /etc/apt/keyrings
 pct push "$container_id" "$work/jellyfin.asc" /etc/apt/keyrings/jellyfin.asc
 log "installing/updating Jellyfin"
@@ -72,7 +72,7 @@ in_ct runuser -u jellyfin -- ls "$media_dir" >/dev/null || die "user jellyfin ca
 [ -n "$(in_ct ls "$media_dir")" ] || die "$media_dir is empty in CT $container_id"
 
 ip="$(in_ct hostname -I | awk '{print $1}')"
-healthy(){ curl -fsS -m 3 "http://$ip:8096/health" 2>/dev/null | grep -q Healthy; }
+healthy(){ grep -q Healthy < <(curl -fsS -m 3 "http://$ip:8096/health" 2>/dev/null); }
 # the first start and updates migrate the database, which takes a while
 for _ in $(seq 60); do healthy && break; sleep 2; done
 healthy || die "Jellyfin doesn't answer — pct exec $container_id -- journalctl -u jellyfin -n 50"
