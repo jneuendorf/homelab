@@ -16,6 +16,7 @@ Every request needs "Authorization: Bearer $BRIDGE_TOKEN".
 import base64
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -42,13 +43,15 @@ STEP = 0.4  # seconds per skipped track when rewinding, measured on the bridge C
 lock = threading.Lock()
 listeners = 0
 last_uri = None
-rewinding = None  # {"eta": seconds or None} while a restart is still on its way to track 1
+# {"eta": seconds or None} while a restart is still on its way to track 1
+rewinding: dict[str, float | None] | None = None
 access = {"token": "", "until": 0.0}
 
 
 def player(*args):
     run = ["playerctl", "-p", "spotify", *args]
-    return subprocess.run(run, capture_output=True, text=True, timeout=5).stdout.strip()
+    done = subprocess.run(run, capture_output=True, text=True, timeout=5, check=False)
+    return done.stdout.strip()
 
 
 def start_command(uri, last, status):
@@ -119,7 +122,7 @@ def rewind(uri, last):
     """Starts `uri` from its first track without the Web API. The app opens an album or playlist
     where it last was and has no "go to track 1", so skip back until 'previous' stays on the same
     track. Muted meanwhile: 'previous' plays a moment of each track."""
-    subprocess.run(["pactl", "set-sink-mute", SINK, "1"], timeout=5)
+    subprocess.run(["pactl", "set-sink-mute", SINK, "1"], timeout=5, check=False)
     try:
         if uri != last:
             before = player("metadata", "xesam:url")
@@ -140,7 +143,7 @@ def rewind(uri, last):
         player("position", "0")
         player("play")
     finally:
-        subprocess.run(["pactl", "set-sink-mute", SINK, "0"], timeout=5)
+        subprocess.run(["pactl", "set-sink-mute", SINK, "0"], timeout=5, check=False)
 
 
 def start(uri, restart):
@@ -153,7 +156,8 @@ def start(uri, restart):
             if restart:
                 try:
                     restart_webapi(uri)
-                except Exception as error:  # not signed in, offline, Spotify said no: skip back
+                # not signed in, offline, Spotify said no: skip back
+                except Exception as error:  # noqa: BLE001
                     if WEBAPI_FILE.exists():
                         print(f"web api restart failed, skipping back: {error}", file=sys.stderr)
                     rewind(uri, last_uri)
@@ -237,6 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         encode = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "pulse", "-i", SOURCE]
         encode += ["-ac", "2", "-b:a", "128k", "-f", "mp3", "-"]
         ffmpeg = subprocess.Popen(encode, stdout=subprocess.PIPE)
+        assert isinstance(ffmpeg.stdout, io.BufferedReader)
         with lock:
             listeners += 1
         if restart:

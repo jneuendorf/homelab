@@ -12,6 +12,7 @@ only write to the state folder.
 
 import argparse
 import gzip
+import io
 import json
 import os
 import re
@@ -59,7 +60,9 @@ def check_config(cfg):
         for name, item in cfg.setdefault(kind, {}).items():
             errors += [f"{kind}.{name}: unknown key '{k}'" for k in item if k not in keys]
     for name, s in cfg["source"].items():
-        errors += [f"source.{name}: '{k}' is missing" for k in ("device", "path", "strategy") if k not in s]
+        errors += [
+            f"source.{name}: '{k}' is missing" for k in ("device", "path", "strategy") if k not in s
+        ]
         if s.get("device") not in cfg["device"]:
             errors.append(f"source.{name}: unknown device '{s.get('device')}'")
         if s.get("strategy") not in cfg["strategy"]:
@@ -79,7 +82,9 @@ def check_config(cfg):
     for i, (a, name) in enumerate(paths):
         for b, other in paths[i + 1 :]:
             if within(b, a):
-                errors.append(f"source.{other} is inside source.{name}: data has exactly one source")
+                errors.append(
+                    f"source.{other} is inside source.{name}: data has exactly one source"
+                )
     if errors:
         raise SystemExit("config:\n  " + "\n  ".join(errors))
     return cfg
@@ -179,7 +184,10 @@ def destination_status(source, backup, *, planned, checked, every, now):
     if source and not backup["files"]:
         return result | {"status": "absent", "why": "not in the backup at all"}
     if differs and age > every:
-        return result | {"status": "overdue", "why": f"last backup {age:.0f} days ago, due every {every}"}
+        return result | {
+            "status": "overdue",
+            "why": f"last backup {age:.0f} days ago, due every {every}",
+        }
     if checked is None or now - checked > CHECK_MAX_DAYS * DAY:
         why = "repository never checked" if checked is None else "last repository check is too old"
         return result | {"status": "unknown", "why": why}
@@ -210,7 +218,9 @@ def source_state(problem, listed, device, targets, accept):
     if bad:
         return "at risk", bad
     real = [t for t in targets if t["status"] != "planned"]
-    copies = len({device, *(t["device"] for t in real)})  # one copy per device, however many folders
+    copies = len(
+        {device, *(t["device"] for t in real)}
+    )  # one copy per device, however many folders
     confirmed = len({device, *(t["device"] for t in real if t["status"] == "current")})
     lacks = []
     if copies < 3:
@@ -239,7 +249,9 @@ def space(needed, free, size):
 
 def filesystem_of(mounts, path):
     """The device of the innermost mount that contains `path`. `mounts`: [(device, mount point)]"""
-    best = max((m for m in mounts if within(path, m[1])), key=lambda m: len(m[1].rstrip("/")), default=None)
+    best = max(
+        (m for m in mounts if within(path, m[1])), key=lambda m: len(m[1].rstrip("/")), default=None
+    )
     return best and best[0]
 
 
@@ -284,7 +296,9 @@ def run(*cmd):
 
 
 def read_mounts(path):
-    unescape = lambda s: re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), s)  # noqa: E731
+    def unescape(s):
+        return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), s)
+
     with open(path) as f:
         return [(a, unescape(b)) for a, b in (line.split(" ")[:2] for line in f)]
 
@@ -295,11 +309,18 @@ def read_pools():
         name, size, free, cap, health = line.split("\t")
         status = json.loads(run("zpool", "status", "-j", "--json-int", name))["pools"][name]
         vdevs = status["vdevs"][name]["vdevs"].values()
-        layout = [f"{v['vdev_type']} of {len(v['vdevs'])} disks" if "vdevs" in v else "1 disk" for v in vdevs]
+        layout = [
+            f"{v['vdev_type']} of {len(v['vdevs'])} disks" if "vdevs" in v else "1 disk"
+            for v in vdevs
+        ]
         scrub = status.get("scan_stats", {})
         pools.append(
             {"name": name, "size": int(size), "free": int(free), "full": int(cap), "health": health}
-            | {"layout": ", ".join(layout), "scrub": scrub.get("end_time"), "errors": scrub.get("errors")}
+            | {
+                "layout": ", ".join(layout),
+                "scrub": scrub.get("end_time"),
+                "errors": scrub.get("errors"),
+            }
         )
     return pools
 
@@ -323,11 +344,11 @@ def read_datasets():
 
 def parse_container(text):
     """hostname, bind mounts and root disk out of a Proxmox container config (without its snapshots)."""
-    conf = dict(re.findall(r"^(\w+): (.*)$", text.split("\n[")[0], re.M))
+    conf = dict(re.findall(r"^(\w+): (.*)$", text.split("\n[")[0], re.MULTILINE))
     binds = []
     for key, value in conf.items():
-        if re.fullmatch(r"mp\d+", key) and value.startswith("/"):
-            target = re.search(r",mp=([^,]+)", value)
+        target = re.search(r",mp=([^,]+)", value)
+        if target and re.fullmatch(r"mp\d+", key) and value.startswith("/"):
             binds.append((value.split(",")[0], target[1]))
     disk = conf.get("rootfs", "").split(",")[0].split(":")[-1]
     return {"name": conf.get("hostname", "?"), "binds": binds, "disk": disk}
@@ -339,7 +360,9 @@ def read_containers(host_mounts):
         ct = {"id": int(file.stem), **parse_container(file.read_text())}
         try:
             pid = run("lxc-info", "-n", file.stem, "-p", "-H").strip()
-            ct["problems"] = mount_problems(ct["binds"], host_mounts, read_mounts(f"/proc/{int(pid)}/mounts"))
+            ct["problems"] = mount_problems(
+                ct["binds"], host_mounts, read_mounts(f"/proc/{int(pid)}/mounts")
+            )
             ct["running"] = True
         except (OSError, ValueError):
             ct |= {"problems": [], "running": False}
@@ -349,7 +372,9 @@ def read_containers(host_mounts):
 
 def read_backrest_plans(container):
     """[(repository, [paths])]. The config also holds the password: only plans leave this function."""
-    config = json.loads(run("pct", "exec", str(container), "--", "cat", "/opt/backrest/config/config.json"))
+    config = json.loads(
+        run("pct", "exec", str(container), "--", "cat", "/opt/backrest/config/config.json")
+    )
     return [(p["repo"], p["paths"]) for p in config.get("plans", [])]
 
 
@@ -398,12 +423,16 @@ def collect(cfg, state, now):
     containers = read_containers(host_mounts)
     datasets = read_datasets()
     try:
-        plans = read_backrest_plans(cfg["backrest_container"]) if "backrest_container" in cfg else None
+        plans = (
+            read_backrest_plans(cfg["backrest_container"]) if "backrest_container" in cfg else None
+        )
     except (OSError, ValueError, KeyError) as err:
         plans = None
         warnings.append(f"Backrest's plans can't be read: {err}")
 
-    connected = {n: "mount" not in d or os.path.ismount(d["mount"]) for n, d in cfg["device"].items()}
+    connected = {
+        n: "mount" not in d or os.path.ismount(d["mount"]) for n, d in cfg["device"].items()
+    }
     destinations = {}
     for name, d in cfg["destination"].items():
         marks, device = state.marks(name), cfg["device"][d["device"]]
@@ -416,7 +445,9 @@ def collect(cfg, state, now):
             "device": d["device"],
             "planned": d.get("planned", False),
             "connected": connected[d["device"]],
-            "offsite": device.get("offsite", False) and not connected[d["device"]] and bool(marks.get("away")),
+            "offsite": device.get("offsite", False)
+            and not connected[d["device"]]
+            and bool(marks.get("away")),
             "checked": marks.get("checked"),
             "backup_time": backup and backup["time"],
             "free": free,
@@ -435,7 +466,11 @@ def collect(cfg, state, now):
             errors = [f"{s['device']}: not connected"]
         elif s.get("slow"):
             if saved := state.list("source", name):
-                files, errors, listed_at = below(saved["files"], path), saved["errors"], saved["time"]
+                files, errors, listed_at = (
+                    below(saved["files"], path),
+                    saved["errors"],
+                    saved["time"],
+                )
         elif os.path.isdir(path):
             files, errors = scan(path)
         else:
@@ -443,12 +478,23 @@ def collect(cfg, state, now):
         targets, backups = [], []
         for step in strategy["to"]:
             d = destinations[step["destination"]]
-            backup = d["backup"] and {"time": d["backup"]["time"], "files": below(d["backup"]["files"], path)}
+            backup = d["backup"] and {
+                "time": d["backup"]["time"],
+                "files": below(d["backup"]["files"], path),
+            }
             backups.append(backup)
             status = destination_status(
-                files, backup, planned=d["planned"], checked=d["checked"], every=int(step["every"][:-1]), now=now
+                files,
+                backup,
+                planned=d["planned"],
+                checked=d["checked"],
+                every=int(step["every"][:-1]),
+                now=now,
             )
-            targets.append(status | {"name": step["destination"], "device": d["device"], "offsite": d["offsite"]})
+            targets.append(
+                status
+                | {"name": step["destination"], "device": d["device"], "offsite": d["offsite"]}
+            )
             # without a list from the backup, assume that everything still has to be copied
             total = sum(size for size, _ in (files or {}).values())
             d["needed"] += status.get("bytes", total)
@@ -456,10 +502,13 @@ def collect(cfg, state, now):
                 d["unlisted"].append(name)
             repo = cfg["destination"][step["destination"]].get("backrest_repo")
             if plans is not None and repo and not d["planned"]:
-                if not any(r == repo and any(within(path, p) for p in ps) for r, ps in plans):
+                covered = any(r == repo and any(within(path, p) for p in ps) for r, ps in plans)
+                if not covered:
                     warnings.append(f"{name}: no Backrest plan copies it to {step['destination']}")
         problem = source_problem(files, errors, backups)
-        verdict, reasons = source_state(problem, files is not None, s["device"], targets, strategy.get("accept"))
+        verdict, reasons = source_state(
+            problem, files is not None, s["device"], targets, strategy.get("accept")
+        )
         sources[name] = {
             "path": path,
             "device": s["device"],
@@ -476,7 +525,9 @@ def collect(cfg, state, now):
 
     for s in sources.values():
         if m := s.get("migration"):
-            m["target_safe"] = any(o["state"] == "safe" and within(m["to"], o["path"]) for o in sources.values())
+            m["target_safe"] = any(
+                o["state"] == "safe" and within(m["to"], o["path"]) for o in sources.values()
+            )
     for d in destinations.values():
         del d["backup"]
         d["space"] = space(d["needed"], d["free"], d["size"])
@@ -494,19 +545,28 @@ def collect(cfg, state, now):
         d["container"] = disks.get(d["name"].split("/")[-1])
         d["purpose"] = d["purpose"] or cfg.get("system", {}).get(d["name"])
         in_roots = any(within(d["mount"], r) for r in roots)
-        if not (d["source"] or d["container"] or d["purpose"] or in_roots) and d["refer"] > 1_000_000:
+        if (
+            not (d["source"] or d["container"] or d["purpose"] or in_roots)
+            and d["refer"] > 1_000_000
+        ):
             warnings.append(f"dataset {d['name']}: no source, container or purpose")
     for ct in containers:
-        exports = sorted(Path(cfg["exports"]).glob(f"{ct['name']}-*.tar.zst")) if "exports" in cfg else []
+        exports = (
+            sorted(Path(cfg["exports"]).glob(f"{ct['name']}-*.tar.zst")) if "exports" in cfg else []
+        )
         ct["export"] = int(exports[-1].stat().st_mtime) if exports else None
         ct["stateless"] = cfg["container"].get(ct["name"], {}).get("stateless")
         warnings += [f"container {ct['name']}: {p}" for p in ct["problems"]]
     pools = read_pools()
     for p in pools:
         if p["health"] != "ONLINE" or p["errors"]:
-            warnings.append(f"pool {p['name']}: {p['health']}, {p['errors']} errors in the last scrub")
+            warnings.append(
+                f"pool {p['name']}: {p['health']}, {p['errors']} errors in the last scrub"
+            )
         if p["full"] >= POOL_FULL:
-            warnings.append(f"pool {p['name']} is {p['full']} % full, should stay below {POOL_FULL} %")
+            warnings.append(
+                f"pool {p['name']} is {p['full']} % full, should stay below {POOL_FULL} %"
+            )
     return {
         "time": now,
         "pools": pools,
@@ -522,7 +582,11 @@ def collect(cfg, state, now):
 
 def roots_of(source, datasets):
     """The mount point of the dataset a source is stored in (as a list, empty if it isn't on ZFS)."""
-    mounts = [d["mount"] for d in datasets if d["mount"].startswith("/") and within(source["path"], d["mount"])]
+    mounts = [
+        d["mount"]
+        for d in datasets
+        if d["mount"].startswith("/") and within(source["path"], d["mount"])
+    ]
     best = max(mounts, key=len, default=None)
     return [best] if best and best != "/" else []
 
@@ -530,7 +594,13 @@ def roots_of(source, datasets):
 def gb(n):
     if n is None:
         return "?"
-    return f"{n / 1e9:.0f} GB" if n >= 10e9 else f"{n / 1e9:.1f} GB" if n >= 1e8 else f"{n / 1e6:.0f} MB"
+    return (
+        f"{n / 1e9:.0f} GB"
+        if n >= 10e9
+        else f"{n / 1e9:.1f} GB"
+        if n >= 1e8
+        else f"{n / 1e6:.0f} MB"
+    )
 
 
 def day(t):
@@ -544,14 +614,22 @@ def render(r):
     out = [f"Backup overview, {time.strftime('%Y-%m-%d %H:%M', time.localtime(r['time']))}", ""]
     out.append("STORAGE MAP")
     for p in r["pools"]:
-        out.append(f"{p['name']}: {p['layout']}, {p['health']}, {p['full']} % full, last scrub {day(p['scrub'])}")
+        out.append(
+            f"{p['name']}: {p['layout']}, {p['health']}, {p['full']} % full, last scrub {day(p['scrub'])}"
+        )
         for d in r["datasets"]:
             if d["name"].split("/")[0] != p["name"] or d["name"] == p["name"]:
                 continue
-            what = ", ".join(f"SOURCE {s}" for s in d["source"]) or (d["container"] and f"container {d['container']}")
+            what = ", ".join(f"SOURCE {s}" for s in d["source"]) or (
+                d["container"] and f"container {d['container']}"
+            )
             unknown = "parent folder" if d["refer"] < 1e6 else "purpose not set"
             what = " · ".join(x for x in (what, d["purpose"]) if x) or unknown
-            users = [c["name"] for c in r["containers"] if any(within(b, d["mount"]) for b, _ in c["binds"])]
+            users = [
+                c["name"]
+                for c in r["containers"]
+                if any(within(b, d["mount"]) for b, _ in c["binds"])
+            ]
             used = f", used by {', '.join(users)}" if users and d["mount"] != "/" else ""
             snap = f"snapshot {day(d['last_snapshot'])}" if d["last_snapshot"] else "no snapshots"
             name = "  " * d["name"].count("/") + d["name"].split("/")[-1]
@@ -562,20 +640,30 @@ def render(r):
         out.append(f"{name}: {d['mount']}, {'connected' if d['connected'] else 'NOT CONNECTED'}")
         for n, s in r["sources"].items():
             if s["device"] == name:
-                users = [c["name"] for c in r["containers"] if any(within(s["path"], b) for b, _ in c["binds"])]
+                users = [
+                    c["name"]
+                    for c in r["containers"]
+                    if any(within(s["path"], b) for b, _ in c["binds"])
+                ]
                 used = f", used by {', '.join(users)}" if users else ""
-                out.append(f"  {os.path.relpath(s['path'], d['mount']):22} {gb(s['bytes']):>7}  SOURCE {n}{used}")
+                out.append(
+                    f"  {os.path.relpath(s['path'], d['mount']):22} {gb(s['bytes']):>7}  SOURCE {n}{used}"
+                )
 
     out += ["", "SOURCES → DESTINATIONS"]
     for name, s in r["sources"].items():
-        count = "not listed yet" if s["files"] is None else f"{gb(s['bytes'])}, {s['files']:,} files"
+        count = (
+            "not listed yet" if s["files"] is None else f"{gb(s['bytes'])}, {s['files']:,} files"
+        )
         out.append(f"{SIGN[s['state']]} {name} ({s['device']}, {count}): {s['state'].upper()}")
         out += [f"    {reason}" for reason in s["reasons"]]
         for i, t in enumerate(s["targets"]):
             line = f"  {'└' if i == len(s['targets']) - 1 else '├'}─▶ {t['name']}: {t['status']}"
             line += f", {t['why']}" if t["why"] else ""
             if t.get("missing") or t.get("changed"):
-                line += f" ({t['missing']:,} files missing, {t['changed']:,} changed, {gb(t['bytes'])}"
+                line += (
+                    f" ({t['missing']:,} files missing, {t['changed']:,} changed, {gb(t['bytes'])}"
+                )
                 line += f"; most in {', '.join(t['folders'])})"
             if t.get("deleted_at_source"):
                 line += f" [{t['deleted_at_source']:,} kept that were deleted at the source]"
@@ -584,7 +672,11 @@ def render(r):
             n = m["not_arrived"]["missing"] + m["not_arrived"]["changed"]
             done = f"{n:,} files missing or different there" if n else "everything has arrived"
             if not n:
-                done += ", can be retired" if m["target_safe"] else ", but KEEP IT until the new place is safe"
+                done += (
+                    ", can be retired"
+                    if m["target_safe"]
+                    else ", but KEEP IT until the new place is safe"
+                )
             out.append(f"    moving to {m['to']}: {done}")
 
     out += ["", "DESTINATIONS"]
@@ -593,22 +685,32 @@ def render(r):
         out.append(
             f"{name}: {where}, last known backup {day(d['backup_time'])}, last check {day(d['checked'])}\n"
             f"    space: {d['space']}, needs up to {gb(d['needed'])}, {gb(d['free'])} free"
-            + (f", not counting {', '.join(d['unlisted'])} (not listed yet)" if d["unlisted"] else "")
+            + (
+                f", not counting {', '.join(d['unlisted'])} (not listed yet)"
+                if d["unlisted"]
+                else ""
+            )
             + (f" (seen {day(d['free_at'])})" if d["free_at"] else "")
         )
 
     out += ["", "CONTAINERS"]
     for c in r["containers"]:
         export = f"export {day(c['export'])}" if c["export"] else c["stateless"] or "✗ NO EXPORT"
-        out.append(f"{c['id']} {c['name']:16} {export}{'' if c['running'] else ' (stopped, mounts not checked)'}")
+        out.append(
+            f"{c['id']} {c['name']:16} {export}{'' if c['running'] else ' (stopped, mounts not checked)'}"
+        )
 
-    out += ["", "NOT ASSIGNED TO ANY SOURCE"] + ([f"  {p}" for p in r["unassigned"]] or ["  nothing"])
+    out += ["", "NOT ASSIGNED TO ANY SOURCE"] + (
+        [f"  {p}" for p in r["unassigned"]] or ["  nothing"]
+    )
     out += ["", "WARNINGS"] + ([f"  {w}" for w in r["warnings"]] or ["  none"])
     return "\n".join(out)
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--config", default="/etc/backup-overview.toml")
     parser.add_argument("--state", default="/var/lib/backup-overview")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -620,6 +722,7 @@ def main():
     mark.add_argument("what", choices=["checked", "away", "home"])
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stdin):
+        assert isinstance(stream, io.TextIOWrapper)
         stream.reconfigure(encoding="utf8", errors="surrogateescape")
     cfg, state, now = load_config(args.config), State(args.state), int(time.time())
     if args.command in ("import", "mark") and args.destination not in cfg["destination"]:
@@ -642,9 +745,15 @@ def main():
         mount = cfg["device"][cfg["destination"][args.destination]["device"]].get("mount")
         if mount and os.path.ismount(mount):  # remembered for the time the drive is away
             fs = os.statvfs(mount)
-            sizes = {"free": fs.f_bavail * fs.f_frsize, "size": fs.f_blocks * fs.f_frsize, "free_at": now}
+            sizes = {
+                "free": fs.f_bavail * fs.f_frsize,
+                "size": fs.f_blocks * fs.f_frsize,
+                "free_at": now,
+            }
             state.mark(args.destination, **sizes)
-        print(f"{args.destination}: {len(backup['files']):,} files, backup of {day(backup['time'])}")
+        print(
+            f"{args.destination}: {len(backup['files']):,} files, backup of {day(backup['time'])}"
+        )
     elif args.what == "checked":
         state.mark(args.destination, checked=now)
     else:
