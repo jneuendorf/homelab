@@ -1,0 +1,3 @@
+# run a tado.py command, e.g. `just run preview`; without one, show the help
+run *command="--help":
+    uv run --script tado.py {{ command }}
