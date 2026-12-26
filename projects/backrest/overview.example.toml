@@ -1,0 +1,88 @@
+# Backup overview: what should be backed up where. See PLAN.md.
+# Copy to /etc/backup-overview.toml on the Proxmox host and adapt; the real one stays out of git.
+
+backrest_container = 100
+exports = "/rpool/bulk/guest-exports"
+
+# --- Devices: things that can fail as a whole ---
+# roots: every folder directly below must belong to a source or be ignored, otherwise it is reported
+
+[device.pool]
+roots = ["/rpool/bulk"]
+
+[device.ssd-onsite]
+mount = "/mnt/ssd-onsite"
+roots = ["/mnt/ssd-onsite"]
+
+[device.ssd-offsite]
+mount = "/mnt/ssd-offsite"
+offsite = true # counts only while disconnected and marked: overview.py mark offsite-repo away
+
+# --- Sources: where data originates ---
+
+[source.docs]
+device = "pool"
+path = "/rpool/bulk/docs"
+strategy = "important"
+
+[source.photos]
+device = "pool"
+path = "/rpool/bulk/photos"
+strategy = "important"
+
+[source.films]
+device = "ssd-onsite"
+path = "/mnt/ssd-onsite/Film"
+strategy = "replaceable"
+
+[source.old-docs]
+device = "ssd-onsite"
+path = "/mnt/ssd-onsite/Dokumente"
+strategy = "offsite-only"
+migrating_to = "/rpool/bulk/docs/Dokumente" # reports which files haven't arrived there
+
+[source.old-photos]
+device = "ssd-onsite"
+path = "/mnt/ssd-onsite/Bilder"
+strategy = "offsite-only"
+slow = true # takes many minutes: listed by `overview.py scan old-photos`, not by every report
+
+# --- Destinations: where copies go ---
+
+[destination.onsite-repo]
+device = "ssd-onsite"
+planned = true
+
+[destination.offsite-repo]
+device = "ssd-offsite"
+backrest_repo = "ssd-offsite"
+
+# --- Strategies: one source → N destinations ---
+# accept: fewer than 3 copies are fine, and why. Shown as "accepted", never as "safe"
+
+[strategy.important]
+to = [
+  { destination = "onsite-repo", every = "1d" },
+  { destination = "offsite-repo", every = "30d" },
+]
+
+[strategy.offsite-only]
+to = [{ destination = "offsite-repo", every = "30d" }]
+
+[strategy.replaceable]
+to = [{ destination = "offsite-repo", every = "90d" }]
+accept = "can be downloaded again"
+
+# --- Everything else ---
+
+[ignore]
+"/mnt/ssd-onsite/tmp" = "temporary files"
+
+# purpose of datasets that can't be detected; `zfs set homelab:purpose="…" <dataset>` works as well
+[system]
+"rpool/ROOT/pve-1" = "Proxmox itself"
+"rpool/var-lib-vz" = "container templates"
+
+# containers without anything worth keeping
+# [container.example]
+# stateless = "why nothing needs to be exported"
