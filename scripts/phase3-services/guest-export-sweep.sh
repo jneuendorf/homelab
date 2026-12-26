@@ -25,7 +25,10 @@ sweep(){
   if "${run[@]}" "$CMD" 2>/dev/null | zstd -q -o "$out.tmp" - && [ -s "$out.tmp" ]; then
     mv -f "$out.tmp" "$out"
     log "exported $name → $(basename "$out") ($(du -h "$out" | cut -f1))"
-    ls -1t "$EXPORT_DIR/${name}-"*.tar.zst 2>/dev/null | tail -n +"$((KEEP + 1))" | xargs -r rm -f --
+    # the full date, so pruning "wall" can't reach "wall-dashboard"; the glob sorts oldest first
+    local -a exports=( "$EXPORT_DIR/${name}"-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].tar.zst )
+    local surplus=$(( ${#exports[@]} - KEEP ))
+    if [ "$surplus" -gt 0 ]; then rm -f -- "${exports[@]:0:surplus}"; fi
   else
     rm -f "$out.tmp"; warn "FAILED export: $name"; rc=1
   fi
