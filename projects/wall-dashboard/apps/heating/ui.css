@@ -1,0 +1,121 @@
+.heat-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: var(--gap);
+  padding-bottom: 0.3em;
+  background: var(--bg);
+  font-size: 0.75em;
+}
+.heat-bar select {
+  flex: 1;
+}
+.heat button:disabled {
+  opacity: 0.4;
+}
+.heat-notice,
+.heat-dialog {
+  font-size: 0.7em;
+}
+.heat-notice {
+  min-height: 1.3em;
+  margin: 0.2em 0;
+}
+.heat-error {
+  color: #ff8a80;
+}
+.heat-error:empty {
+  display: none;
+}
+
+/* A transparent textarea over the coloured text: both must wrap at the same places, so they share
+   every property that affects it. The <pre> sets the height, the page scrolls. */
+.heat-editor {
+  display: grid;
+  border-radius: 0.5em;
+  background: var(--surface);
+}
+.heat-editor > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0.7rem;
+  border: 0;
+  /* 16px at least: below that iOS zooms in on focus */
+  font:
+    max(16px, 0.65em) / 1.6 ui-monospace,
+    Menlo,
+    monospace;
+  letter-spacing: 0;
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.heat-editor textarea {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--bright);
+  resize: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* colour only: bold or italic would change the widths */
+.heat-editor .comment {
+  color: var(--dim);
+}
+.heat-editor .room {
+  color: var(--accent);
+}
+.heat-editor .name,
+.heat-editor .temp {
+  color: #ffab91;
+}
+.heat-editor .day {
+  color: var(--accent-2);
+}
+.heat-editor .error {
+  text-decoration: underline wavy #ff5252;
+}
+
+.heat-problems {
+  display: grid;
+  gap: 0.2em;
+  margin-top: 0.5em;
+  font-size: 0.7em;
+}
+.heat-problems button {
+  padding: 0.3em 0.5em;
+  border: 0;
+  border-left: 0.2em solid #ff5252;
+  background: var(--surface);
+  text-align: left;
+}
+
+.heat-dialog ul {
+  display: grid;
+  gap: 0.6em;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.heat-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap);
+}
+.heat-connect {
+  max-width: 30em;
+  font-size: 0.8em;
+}
+.heat-connect a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}

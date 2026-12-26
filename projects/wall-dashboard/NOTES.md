@@ -67,6 +67,21 @@ build.ts               per-app `npm run build` (if any) → esbuild shell bundle
 - **Secrets:** `secret('NAME')` reads `process.env` on the server and is `undefined` in the browser
   bundle — only the variable name ships to the client.
 
+## Heizung (tado X)
+
+- **tado's schedule counts, the text is ours.** `data/heating.json` keeps the last 10 versions of the
+  text; opening the app compares its _values_ with tado and patches only lines that differ, so names,
+  comments and layout survive. Changes made in tado's app show up at the next opening (no timer).
+- **Own reader** (`apps/heating/text.ts`) instead of an INI package: `ini` accepts typos silently
+  and drops comments. Comparing, checking and the preview run in the browser with the same code.
+- **Saving** re-reads tado, refuses if anything changed since the preview, sends only changed days
+  (one request each) and reads them back.
+- **Login:** tap "Verbinden" in the app and approve it on tado's page. The refresh token works once
+  and changes with every use, so the server needs its own login: never copy one between machines.
+  Unused for 30 days it expires; then connect again.
+- **Unofficial API** (`hops.tado.com`), it may change without notice. tado's app always works.
+- Try it without a heating system: `apps/heating/fake-tado.ts`.
+
 ## Low-power choices
 
 - No server timers: weather/calendar are fetched on request and cached (30 / 10 min).
