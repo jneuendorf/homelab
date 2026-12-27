@@ -4,11 +4,14 @@ One page that answers: **where does my data live, what is safe, and what is miss
 complements Backrest (runs the backups), ZFS (mirror and snapshots) and Uptime Kuma (is it running?), and
 replaces none of them.
 
-Status 2026-12-26:
+Status 2026-12-27:
 
 - **Phase 0:** mounts fixed and tested, the rest waits for the off-site drive ([PROBLEM.md](PROBLEM.md)).
-- **Phase 1:** built and tried out on the host, not installed there. See [Terminal report](#terminal-report).
-- **Phases 2 to 4:** not started.
+- **Phase 1:** done. See [Terminal report](#terminal-report).
+- **Phase 2:** done, running in container `status`. The page shows the same states as the report, and
+  Uptime Kuma sent an email a minute after the reports stopped (tested with a 60-second interval).
+  Optional and still open: service checks and the status page. See [Web page](#web-page).
+- **Phases 3 and 4:** not started.
 
 ## Why build something
 
@@ -359,13 +362,13 @@ don't send in requests, so it doesn't end up in logs.
 [`overview.py`](overview.py) is the collector, [`overview.example.toml`](overview.example.toml) the example
 config, and `python3 test_overview.py` runs the self-tests. It only writes to its own state folder.
 
-| Command                                                       | Purpose                                                 |
-| ------------------------------------------------------------- | ------------------------------------------------------- |
-| `overview.py report`                                          | The report, with `--json` for the web page              |
-| `overview.py scan <source>`                                   | Lists a source marked `slow`; the report uses that list |
-| `restic ls --json latest \| overview.py import <destination>` | Saves what a backup really contains                     |
-| `overview.py mark <destination> checked`                      | The repository check has passed                         |
-| `overview.py mark <destination> away` (or `home`)             | The drive has left the house, or is back                |
+| Command                                                       | Purpose                                                |
+| ------------------------------------------------------------- | ------------------------------------------------------ |
+| `overview.py report`                                          | The report, with `--json` for the web page             |
+| `overview.py scan [<source>]`                                 | Lists sources marked `slow`; the report uses that list |
+| `restic ls --json latest \| overview.py import <destination>` | Saves what a backup really contains                    |
+| `overview.py mark <destination> checked`                      | The repository check has passed                        |
+| `overview.py mark <destination> away` (or `home`)             | The drive has left the house, or is back               |
 
 - It doesn't need Backrest's API or password, because restic's own list also contains the backup's date.
   Only the plans are read, to find sources that no plan covers.
@@ -373,6 +376,40 @@ config, and `python3 test_overview.py` runs the self-tests. It only writes to it
   time the off-site drive is connected.
 - "Can be retired" appears for a migrated folder only when everything has arrived **and** the new place is
   safe. Until then the old folder may be the only one that is backed up.
+
+## Web page
+
+[`install.sh`](install.sh) sets everything up and is safe to run again:
+
+- **On the host:** the collector, the command `backup-overview`, an hourly report and a nightly scan of the
+  slow sources. The host opens no port.
+- **In the container `status`:** the page ([`web.py`](web.py), [`page.html`](page.html)) on port 8080 and
+  Uptime Kuma on port 3001. The container gets no mounts, so the page can't read or change any data.
+
+The host pipes each report into the container with `pct exec`. The container then tells Kuma, so the push
+tokens never cross the network. `python3 test_web.py` runs the self-tests.
+
+| Command on the host              | Purpose                                                 |
+| -------------------------------- | ------------------------------------------------------- |
+| `backup-overview`                | The terminal report; all commands of `overview.py` work |
+| `backup-overview login` (`--qr`) | Prints the sign-in link, or a QR code for a phone       |
+| `backup-overview logout --all`   | Ends every session                                      |
+| `backup-overview publish`        | Updates the page now                                    |
+
+**Steps in Uptime Kuma**, once, by hand:
+
+1. Create the admin account right after installing. Until then, anyone in the network could.
+2. Add a notification and send a test. Email is the least effort, because nothing else has to run for it.
+   It can't report an outage of the internet connection or of the host.
+3. Add a push monitor `collector` with an interval of 7200 seconds, and **turn the notification on in the
+   monitor itself**: existing monitors don't get new notifications.
+4. Enter the token from its push URL as `KUMA_PUSH="collector=<token>"` in `/etc/backup-overview-web.env`
+   in the container. `backup-overview publish` must turn the monitor green.
+5. Optional: add a check per service, **named like its container**, and a public status page with them.
+   Enter the page's slug as `KUMA_PAGE` and restart `backup-overview-web`.
+
+Push monitors for single sources can wait until the backup hardware is settled. Until then most of them
+would be "down" all the time, and permanent alarms get ignored.
 
 ## Phases
 

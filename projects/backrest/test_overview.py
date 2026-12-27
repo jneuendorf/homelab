@@ -105,6 +105,9 @@ assert o.mount_problems([("/rpool/bulk/docs", "/srv")], host, [("ct", "/"), ("do
 late = [("root", "/"), ("usb", "/mnt/off")]
 assert o.mount_problems([("/mnt/off", "/mnt/off")], late, [("ct", "/"), ("root", "/mnt/off")])
 
+assert o.uses([("/d/docs/uni", "/x")], "/d/docs") and o.uses([("/d", "/x")], "/d/docs")
+assert not o.uses([("/d/photos", "/x")], "/d/docs")
+
 # --- undeclared data is reported, also next to a source in a partly covered folder
 tree = {"/d": ["docs", "new", ".DS_Store", "tmp"], "/d/docs": ["a", "b"]}
 assert o.unassigned(["/d"], ["/d/docs/a", "/d/tmp"], tree.__getitem__) == ["/d/docs/b", "/d/new"]

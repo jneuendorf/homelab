@@ -5,7 +5,7 @@ Runs as root on the Proxmox host. Never changes data, backups or containers; `sc
 only write to the state folder.
 
     overview.py report [--json]                        the report
-    overview.py scan <source>                          save the file list of a source marked `slow`
+    overview.py scan [<source>]                        save the file list of the sources marked `slow`
     restic ls --json latest | overview.py import <destination>    save what is really in a backup
     overview.py mark <destination> checked|away|home   repository check passed / drive left / is back
 """
@@ -267,6 +267,11 @@ def mount_problems(binds, host, inside):
             if expected != actual:
                 problems.append(f"{path}: sees {actual} instead of {expected}")
     return problems
+
+
+def uses(binds, path):
+    """Whether a container gets the folder, a folder around it or one inside it."""
+    return any(within(path, b) or within(b, path) for b, _ in binds)
 
 
 def unassigned(roots, claimed, listdir):
@@ -540,7 +545,13 @@ def collect(cfg, state, now):
         claimed.append(cfg["exports"])
     roots = [r for n, d in cfg["device"].items() if connected[n] for r in d.get("roots", [])]
     disks = {ct["disk"]: ct["name"] for ct in containers}
+    for s in sources.values():
+        s["used_by"] = [c["name"] for c in containers if uses(c["binds"], s["path"])]
     for d in datasets:
+        inside = [
+            c["name"] for c in containers if any(within(b, d["mount"]) for b, _ in c["binds"])
+        ]
+        d["used_by"] = inside if d["mount"] != "/" else []
         d["source"] = [n for n, s in sources.items() if d["mount"] in roots_of(s, datasets)]
         d["container"] = disks.get(d["name"].split("/")[-1])
         d["purpose"] = d["purpose"] or cfg.get("system", {}).get(d["name"])
@@ -625,12 +636,7 @@ def render(r):
             )
             unknown = "parent folder" if d["refer"] < 1e6 else "purpose not set"
             what = " · ".join(x for x in (what, d["purpose"]) if x) or unknown
-            users = [
-                c["name"]
-                for c in r["containers"]
-                if any(within(b, d["mount"]) for b, _ in c["binds"])
-            ]
-            used = f", used by {', '.join(users)}" if users and d["mount"] != "/" else ""
+            used = f", used by {', '.join(d['used_by'])}" if d["used_by"] else ""
             snap = f"snapshot {day(d['last_snapshot'])}" if d["last_snapshot"] else "no snapshots"
             name = "  " * d["name"].count("/") + d["name"].split("/")[-1]
             out.append(f"{name:24} {gb(d['used']):>7}  {what}{used}, {snap}")
@@ -640,12 +646,7 @@ def render(r):
         out.append(f"{name}: {d['mount']}, {'connected' if d['connected'] else 'NOT CONNECTED'}")
         for n, s in r["sources"].items():
             if s["device"] == name:
-                users = [
-                    c["name"]
-                    for c in r["containers"]
-                    if any(within(s["path"], b) for b, _ in c["binds"])
-                ]
-                used = f", used by {', '.join(users)}" if users else ""
+                used = f", used by {', '.join(s['used_by'])}" if s["used_by"] else ""
                 out.append(
                     f"  {os.path.relpath(s['path'], d['mount']):22} {gb(s['bytes']):>7}  SOURCE {n}{used}"
                 )
@@ -715,7 +716,7 @@ def main():
     parser.add_argument("--state", default="/var/lib/backup-overview")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("report").add_argument("--json", action="store_true")
-    commands.add_parser("scan").add_argument("source")
+    commands.add_parser("scan").add_argument("source", nargs="?")
     commands.add_parser("import").add_argument("destination")
     mark = commands.add_parser("mark")
     mark.add_argument("destination")
@@ -732,13 +733,16 @@ def main():
         report = collect(cfg, state, now)
         print(json.dumps(report, indent=2) if args.json else render(report))
     elif args.command == "scan":
-        if args.source not in cfg["source"]:
+        if args.source and args.source not in cfg["source"]:
             raise SystemExit(f"unknown source '{args.source}'")
-        root = cfg["source"][args.source]["path"].rstrip("/")
-        files, errors = scan(root)
-        absolute = {f"{root}/{p}": v for p, v in files.items()}
-        state.save_list("source", args.source, {"time": now, "files": absolute, "errors": errors})
-        print(f"{args.source}: {len(files):,} files, {len(errors)} errors")
+        for name in (
+            [args.source] if args.source else [n for n, s in cfg["source"].items() if s.get("slow")]
+        ):
+            root, started = cfg["source"][name]["path"].rstrip("/"), int(time.time())
+            files, errors = scan(root)
+            absolute = {f"{root}/{p}": v for p, v in files.items()}
+            state.save_list("source", name, {"time": started, "files": absolute, "errors": errors})
+            print(f"{name}: {len(files):,} files, {len(errors)} errors")
     elif args.command == "import":
         backup = parse_restic_ls(sys.stdin)
         state.save_list("backup", args.destination, backup)
