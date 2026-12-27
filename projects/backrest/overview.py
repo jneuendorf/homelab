@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -313,16 +314,18 @@ def read_pools():
     for line in run("zpool", "list", "-Hp", "-o", "name,size,free,cap,health").splitlines():
         name, size, free, cap, health = line.split("\t")
         status = json.loads(run("zpool", "status", "-j", "--json-int", name))["pools"][name]
-        vdevs = status["vdevs"][name]["vdevs"].values()
+        vdevs = list(status["vdevs"][name]["vdevs"].values())
         layout = [
             f"{v['vdev_type']} of {len(v['vdevs'])} disks" if "vdevs" in v else "1 disk"
             for v in vdevs
         ]
+        disks = [d for v in vdevs for d in v.get("vdevs", {v["name"]: v}).values()]
         scrub = status.get("scan_stats", {})
         pools.append(
             {"name": name, "size": int(size), "free": int(free), "full": int(cap), "health": health}
             | {
                 "layout": ", ".join(layout),
+                "disks": [{"name": d["name"], "state": d["state"]} for d in disks],
                 "scrub": scrub.get("end_time"),
                 "errors": scrub.get("errors"),
             }
@@ -336,27 +339,87 @@ def read_datasets():
         name, created = line.split("\t")
         dataset = name.split("@")[0]
         snapshots[dataset] = max(snapshots.get(dataset, 0), int(created))
-    columns = "name,used,refer,mountpoint,homelab:purpose"
+    columns = "name,used,refer,mountpoint,mounted,homelab:purpose"
     result = []
     for line in run("zfs", "list", "-Hp", "-t", "filesystem,volume", "-o", columns).splitlines():
-        name, used, refer, mount, purpose = line.split("\t")
+        name, used, refer, mount, mounted, purpose = line.split("\t")
         result.append(
             {"name": name, "used": int(used), "refer": int(refer), "mount": mount}
             | {"purpose": None if purpose == "-" else purpose, "last_snapshot": snapshots.get(name)}
+            | {"mounted": mounted == "yes"}
         )
+    result.sort(key=lambda d: d["name"].split("/"))  # children directly below their parent
+    for d, lines in zip(result, tree([d["name"] for d in result]), strict=True):
+        d["tree"] = lines
     return result
+
+
+def tree(names):
+    """The lines in front of each name that show the nesting. Expects children below their parent."""
+    last = {name.rpartition("/")[0]: name for name in names}
+    result = []
+    for name in names:
+        parts = name.split("/")
+        paths = ["/".join(parts[:i]) for i in range(2, len(parts) + 1)]
+        ends = [last[p.rpartition("/")[0]] == p for p in paths]
+        lines = ["   " if end else "│  " for end in ends[:-1]]
+        lines += ["└─ " if end else "├─ " for end in ends[-1:]]
+        result.append("".join(lines))
+    return result
+
+
+def manual_checks(dataset, container):
+    """Read-only commands that show the same as the storage map, to look it up without this tool."""
+    checks = [
+        ("Which pools exist, and are they healthy?", "zpool list"),
+        ("Which disks is a pool made of?", "zpool status"),
+        ("Is there a pool on a connected drive that isn't in use yet?", "zpool import"),
+        (
+            "Which datasets exist, and where are they mounted?",
+            "zfs list -o name,used,refer,mounted,mountpoint",
+        ),
+    ]
+    if dataset:
+        checks += [
+            (
+                "Which dataset or drive is a folder stored on?",
+                f"findmnt -T {shlex.quote(dataset['mount'])}",
+            ),
+            (
+                "Which snapshots does a dataset have?",
+                f"zfs list -t snapshot {shlex.quote(dataset['name'])}",
+            ),
+        ]
+    checks.append(
+        (
+            "Which folders do the containers get?",
+            "grep -E '^(rootfs|mp[0-9]+):' /etc/pve/lxc/*.conf",
+        )
+    )
+    if container:
+        checks.append(
+            (
+                "What does a container really see?",
+                f"pct exec {container} -- findmnt -l -o TARGET,SOURCE,OPTIONS -t zfs,exfat,ext4",
+            )
+        )
+    checks.append(("Which drives are connected?", "lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT"))
+    return [{"question": q, "command": c} for q, c in checks]
 
 
 def parse_container(text):
     """hostname, bind mounts and root disk out of a Proxmox container config (without its snapshots)."""
     conf = dict(re.findall(r"^(\w+): (.*)$", text.split("\n[")[0], re.MULTILINE))
-    binds = []
+    binds, read_only = [], []
     for key, value in conf.items():
         target = re.search(r",mp=([^,]+)", value)
         if target and re.fullmatch(r"mp\d+", key) and value.startswith("/"):
             binds.append((value.split(",")[0], target[1]))
+            if "ro=1" in value.split(","):
+                read_only.append(target[1])
     disk = conf.get("rootfs", "").split(",")[0].split(":")[-1]
-    return {"name": conf.get("hostname", "?"), "binds": binds, "disk": disk}
+    name = conf.get("hostname", "?")
+    return {"name": name, "binds": binds, "read_only": read_only, "disk": disk}
 
 
 def read_containers(host_mounts):
@@ -548,10 +611,12 @@ def collect(cfg, state, now):
     for s in sources.values():
         s["used_by"] = [c["name"] for c in containers if uses(c["binds"], s["path"])]
     for d in datasets:
-        inside = [
-            c["name"] for c in containers if any(within(b, d["mount"]) for b, _ in c["binds"])
+        d["seen_by"] = [
+            {"container": c["name"], "path": b, "at": at, "read_only": at in c["read_only"]}
+            for c in containers
+            for b, at in c["binds"]
+            if roots_of({"path": b}, datasets) == [d["mount"]]
         ]
-        d["used_by"] = inside if d["mount"] != "/" else []
         d["source"] = [n for n, s in sources.items() if d["mount"] in roots_of(s, datasets)]
         d["container"] = disks.get(d["name"].split("/")[-1])
         d["purpose"] = d["purpose"] or cfg.get("system", {}).get(d["name"])
@@ -582,6 +647,10 @@ def collect(cfg, state, now):
         "time": now,
         "pools": pools,
         "datasets": datasets,
+        "checks": manual_checks(
+            next((d for d in datasets if d["source"]), None),
+            next((c["id"] for c in containers if c["running"] and c["binds"]), None),
+        ),
         "devices": {n: {**d, "connected": connected[n]} for n, d in cfg["device"].items()},
         "sources": sources,
         "destinations": destinations,
@@ -618,6 +687,12 @@ def day(t):
     return time.strftime("%Y-%m-%d", time.localtime(t)) if t else "never"
 
 
+def seen(s, mount):
+    """'samba gets the folder Studium as /srv/Studium'"""
+    part = "" if s["path"] == mount else f" the folder {os.path.relpath(s['path'], mount)}"
+    return f"{s['container']} gets{part or ' it'} as {s['at']}{', read-only' if s['read_only'] else ''}"
+
+
 SIGN = {"safe": "✓", "accepted": "~", "behind": "↻", "at risk": "✗", "unknown": "?"}
 
 
@@ -626,30 +701,39 @@ def render(r):
     out.append("STORAGE MAP")
     for p in r["pools"]:
         out.append(
-            f"{p['name']}: {p['layout']}, {p['health']}, {p['full']} % full, last scrub {day(p['scrub'])}"
+            f"pool {p['name']}: {p['layout']}, {p['health']}, {p['full']} % full, last scrub {day(p['scrub'])}"
         )
+        out += [f"  disk {d['name']}: {d['state']}" for d in p["disks"]]
+        out.append("  datasets (sizes include snapshots and everything nested below):")
         for d in r["datasets"]:
-            if d["name"].split("/")[0] != p["name"] or d["name"] == p["name"]:
+            if d["name"].split("/")[0] != p["name"]:
                 continue
             what = ", ".join(f"SOURCE {s}" for s in d["source"]) or (
                 d["container"] and f"container {d['container']}"
             )
             unknown = "parent folder" if d["refer"] < 1e6 else "purpose not set"
             what = " · ".join(x for x in (what, d["purpose"]) if x) or unknown
-            used = f", used by {', '.join(d['used_by'])}" if d["used_by"] else ""
             snap = f"snapshot {day(d['last_snapshot'])}" if d["last_snapshot"] else "no snapshots"
-            name = "  " * d["name"].count("/") + d["name"].split("/")[-1]
-            out.append(f"{name:24} {gb(d['used']):>7}  {what}{used}, {snap}")
+            name = d["tree"] + d["name"].split("/")[-1]
+            mount = d["mount"] if d["mounted"] else "NOT MOUNTED"
+            out.append(f"  {name:25} {gb(d['used']):>7}  {mount}: {what}, {snap}")
+            out += [f"{'':37}→ {seen(s, d['mount'])}" for s in d["seen_by"]]
     for name, d in r["devices"].items():
         if "mount" not in d:
             continue
-        out.append(f"{name}: {d['mount']}, {'connected' if d['connected'] else 'NOT CONNECTED'}")
+        out.append(
+            f"drive {name}: {d['mount']}, {'connected' if d['connected'] else 'NOT CONNECTED'}"
+        )
         for n, s in r["sources"].items():
             if s["device"] == name:
                 used = f", used by {', '.join(s['used_by'])}" if s["used_by"] else ""
                 out.append(
                     f"  {os.path.relpath(s['path'], d['mount']):22} {gb(s['bytes']):>7}  SOURCE {n}{used}"
                 )
+
+    out.append("check it by hand, on the host (all of these only read):")
+    for c in r["checks"]:
+        out += [f"  {c['question']}", f"    {c['command']}"]
 
     out += ["", "SOURCES → DESTINATIONS"]
     for name, s in r["sources"].items():

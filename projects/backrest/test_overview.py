@@ -121,10 +121,27 @@ assert o.space(1, None, None) == "unknown"
 
 # --- container configs: only bind mounts, without the config's old snapshots
 ct = o.parse_container(
-    "#x: y\nhostname: web\nmp0: /a/b,mp=/b,ro=1\nmp1: local-zfs:subvol-1-disk-1,mp=/c\n"
+    "#x: y\nhostname: web\nmp0: /a/b,mp=/b,ro=1\nmp2: /a/c,mp=/e\nmp1: local-zfs:subvol-1-disk-1,mp=/c\n"
     "rootfs: local-zfs:subvol-1-disk-0,size=8G\n\n[old]\nhostname: old\nmp5: /z,mp=/z\n"
 )
-assert ct == {"name": "web", "binds": [("/a/b", "/b")], "disk": "subvol-1-disk-0"}
+assert ct == {
+    "name": "web",
+    "binds": [("/a/b", "/b"), ("/a/c", "/e")],
+    "read_only": ["/b"],
+    "disk": "subvol-1-disk-0",
+}
+
+# --- the storage map draws the nesting, and a mount belongs to the innermost dataset around it
+assert o.tree(["p", "p/a", "p/a/x", "p/a/y", "p/b", "p/b/z", "q"]) == [
+    *("", "├─ ", "│  ├─ ", "│  └─ ", "└─ ", "   └─ ", "")
+]
+nested = [{"mount": m} for m in ("/", "/d", "/d/docs", "none")]
+assert o.roots_of({"path": "/d/docs/uni"}, nested) == ["/d/docs"]
+assert o.roots_of({"path": "/d/docs2"}, nested) == ["/d"]
+assert o.roots_of({"path": "/mnt/usb"}, nested) == [], "a folder on a drive isn't on ZFS"
+checks = [c["command"] for c in o.manual_checks({"name": "p/a b", "mount": "/d/a b"}, 7)]
+assert "findmnt -T '/d/a b'" in checks and "zfs list -t snapshot 'p/a b'" in checks
+assert len(o.manual_checks(None, None)) == len(checks) - 3, "works without a source or container"
 
 # --- reading `restic ls --json`, compared with a scan of the same folder
 with tempfile.TemporaryDirectory() as tmp:

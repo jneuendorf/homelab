@@ -269,6 +269,10 @@ ssd-offsite · not connected
 
 - **Detected automatically:** disks, health, sizes, snapshots, mount points and the containers using
   each folder (`zpool`, `zfs list`, `pct config`). Nothing has to be maintained by hand.
+- **How it belongs together:** the disks of each pool, the nesting of its datasets as a tree, and which
+  container gets which dataset or folder under which path.
+- **Check it by hand:** the map ends with the read-only commands that show the same on the host, filled in
+  with real names, for example `findmnt -T <folder>` for the dataset a folder is stored on.
 - **Purpose:** the one thing that can't be detected. It is stored on the dataset itself as a ZFS
   property, so it is also readable without the overview:
   `zfs set homelab:purpose="Photo library, managed by Immich" rpool/bulk/photos`. A dataset without a

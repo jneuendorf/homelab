@@ -231,15 +231,46 @@
         font-weight: 500;
         font-size: 14px;
       }
+      .name,
+      td[data-label='Snapshot'] {
+        white-space: nowrap;
+      }
       td.size {
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
-      .d1 {
-        padding-left: 18px;
+      /* the nesting of datasets: lines over the whole row, so they join across paddings and borders */
+      .tree {
+        --middle: 19px; /* of the first line of text */
       }
-      .d2 {
-        padding-left: 36px;
+      .tree td:first-child {
+        position: relative;
+        padding-left: calc(var(--depth) * 22px);
+      }
+      .line {
+        position: absolute;
+        left: calc(var(--level) * 22px + 6px);
+        top: -1px;
+        bottom: -1px;
+        border-left: 2px solid var(--soft);
+      }
+      .line.last {
+        bottom: auto;
+        height: calc(var(--middle) + 2px);
+      }
+      .line.children {
+        top: calc(var(--middle) + 13px);
+      }
+      .line.branch::after,
+      .line.last::after {
+        content: '';
+        position: absolute;
+        top: var(--middle);
+        width: 11px;
+        border-top: 2px solid var(--soft);
+      }
+      .filtered .line {
+        display: none; /* a search hides rows, so the lines would lead nowhere */
       }
       [hidden] {
         display: none !important;
@@ -262,6 +293,18 @@
         }
         td:empty {
           display: none;
+        }
+        .tree {
+          --middle: 22px;
+        }
+        .tree tr {
+          position: relative;
+          padding-left: calc(var(--depth) * 22px + 22px);
+        }
+        .tree td:first-child {
+          position: static;
+          margin-left: -22px;
+          padding-left: 0;
         }
         td[data-label]::before {
           content: attr(data-label) ': ';
@@ -341,6 +384,33 @@
         }
         const titles = el('tr', '', ...head.map((title) => el('th', '', title)));
         return el('table', '', el('thead', '', titles), body);
+      }
+
+      // The report draws the nesting for the terminal, three characters per level: '│  ├─ '
+      function treeTable(datasets, head, rows) {
+        const node = table(head, rows);
+        node.classList.add('tree');
+        datasets.forEach((d, i) => {
+          const row = node.tBodies[0].rows[i];
+          const depth = d.tree.length / 3;
+          const kinds = [...d.tree].filter((_, at) => at % 3 === 0);
+          const lines = kinds.map((sign) => ({ '│': 'pass', '├': 'branch', '└': 'last' })[sign]);
+          if (datasets[i + 1]?.name.startsWith(`${d.name}/`)) lines.push('children');
+          row.style.setProperty('--depth', depth);
+          lines.forEach((kind, level) => {
+            if (!kind) return;
+            const line = el('i', `line ${kind}`);
+            line.style.setProperty('--level', level);
+            row.cells[0].append(line);
+          });
+        });
+        return node;
+      }
+
+      // 'samba gets the folder Studium as /srv/Studium'
+      function seen(s, mount) {
+        const part = s.path === mount ? 'it' : `the folder ${s.path.slice(mount.length + 1)}`;
+        return `${s.container} gets ${part} as ${s.at}${s.read_only ? ', read-only' : ''}`;
       }
 
       function sourceCard(name, s) {
@@ -473,40 +543,52 @@
           ),
         );
 
-        const map = [el('h2', '', 'Storage map')];
+        const map = [
+          el('h2', '', 'Storage map'),
+          el(
+            'p',
+            'soft',
+            'Disks form a pool, and all datasets in it share its space. Each dataset is a file system of its own: a container that gets a folder doesn’t get the datasets nested in it. Sizes include snapshots and everything nested below.',
+          ),
+        ];
         for (const p of r.pools) {
+          const datasets = r.datasets.filter((d) => d.name.split('/')[0] === p.name);
           map.push(
             el(
               'div',
               'part',
-              el('h3', '', p.name),
+              el('h3', '', `Pool ${p.name}`),
               el(
                 'div',
                 'soft',
                 `${p.layout}, ${p.health}, ${p.full} % full, last scrub ${day(p.scrub)}, ${p.errors ?? '?'} errors`,
               ),
               bar(p.full / 100, 'used'),
-              table(
-                ['Dataset', 'Size', 'Content', 'Used by', 'Snapshot'],
-                r.datasets
-                  .filter((d) => d.name.startsWith(`${p.name}/`))
-                  .map((d) => {
-                    const parts = d.name.split('/').slice(1);
-                    const what = [
-                      d.source.length
-                        ? `Source ${d.source.join(', ')}`
-                        : d.container && `Container ${d.container}`,
-                      d.purpose,
-                    ].filter(Boolean);
-                    return [
-                      [d.name, d.source, d.container, d.purpose, d.used_by],
-                      el('span', `d${Math.min(parts.length - 1, 2)}`, parts.at(-1)),
-                      size(d.used),
-                      what.join(' · ') || (d.refer < 1e6 ? 'parent folder' : 'purpose not set'),
-                      d.used_by.join(', '),
-                      d.last_snapshot ? day(d.last_snapshot) : 'none',
-                    ];
-                  }),
+              el('ul', 'soft', ...p.disks.map((d) => el('li', '', `Disk ${d.name}: ${d.state}`))),
+              treeTable(
+                datasets,
+                ['Dataset', 'Size', 'Mounted at', 'Content', 'Containers', 'Snapshot'],
+                datasets.map((d) => {
+                  const what = [
+                    d.source.length
+                      ? `Source ${d.source.join(', ')}`
+                      : d.container && `Container ${d.container}`,
+                    d.purpose,
+                  ].filter(Boolean);
+                  return [
+                    [d.name, d.mount, d.source, d.container, d.purpose].concat(
+                      d.seen_by.flatMap((s) => [s.container, s.path, s.at]),
+                    ),
+                    el('span', 'name', d.name.split('/').at(-1)),
+                    size(d.used),
+                    d.mounted ? d.mount : el('span', 'state is-at-risk', '✗ not mounted'),
+                    what.join(' · ') || (d.refer < 1e6 ? 'parent folder' : 'purpose not set'),
+                    d.seen_by.length
+                      ? el('ul', '', ...d.seen_by.map((s) => el('li', '', seen(s, d.mount))))
+                      : '',
+                    d.last_snapshot ? day(d.last_snapshot) : 'none',
+                  ];
+                }),
               ),
             ),
           );
@@ -517,7 +599,7 @@
           const part = el(
             'div',
             'part',
-            el('h3', '', name),
+            el('h3', '', `Drive ${name}`),
             el('div', 'soft', `${d.mount}, ${d.connected ? 'connected' : 'not connected'}`),
           );
           map.push(part);
@@ -535,6 +617,18 @@
             ),
           );
         }
+        map.push(
+          el(
+            'div',
+            'part',
+            el('h3', '', 'Check it by hand'),
+            el('div', 'soft', 'Run these on the host (ssh pve). They only read, nothing changes.'),
+            table(
+              ['Question', 'Command'],
+              r.checks.map((c) => [[c.question, c.command], c.question, el('code', '', c.command)]),
+            ),
+          ),
+        );
         $('map').replaceChildren(...map);
 
         $('containers').replaceChildren(
@@ -575,6 +669,7 @@
       function search() {
         const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
         let found = 0;
+        $('map').classList.toggle('filtered', words.length > 0);
         for (const node of document.querySelectorAll('[data-find]')) {
           node.hidden = !words.every((word) => node.dataset.find.includes(word));
           if (!node.hidden) found += 1;
