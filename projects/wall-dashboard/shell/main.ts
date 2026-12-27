@@ -273,6 +273,21 @@ keypad.onclick = async (event) => {
     selectUser(pending);
   }
 };
+// a real keyboard presses the same buttons (Esc closes the dialog natively)
+keypad.onkeydown = (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  const key = { Enter: 'OK', Backspace: '⌫' }[event.key] ?? event.key;
+  const onCancel = (event.target as HTMLElement).dataset.key === '';
+  if (!/^(\d|⌫|OK)$/.test(key) || (key === 'OK' && onCancel)) {
+    return;
+  }
+  event.preventDefault(); // Enter would also click the focused button, i.e. type its digit
+  if (key !== 'OK' || !event.repeat) {
+    $<HTMLElement>(keypad, `[data-key="${key}"]`).click();
+  }
+};
 
 who.onclick = (event) => {
   const id = (event.target as Element).closest<HTMLElement>('[data-user]')?.dataset.user;
