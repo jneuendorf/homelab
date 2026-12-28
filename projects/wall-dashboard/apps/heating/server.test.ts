@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { ServerContext } from '#sdk';
 import { fakeTado } from './fake-tado.ts';
-import type { Room } from './logic.ts';
+import type { Entry, Room } from './logic.ts';
 import { heatingHandler, type Save, type Schedule } from './server.ts';
 import { tadoClient } from './tado.ts';
 import { parse, pieces } from './text.ts';
@@ -19,6 +19,9 @@ const home = (): Room[] =>
       { start: '06:00', temp: 21 },
     ]),
   }));
+
+const versionsOf = ({ plans }: Schedule, name = 'Normal') =>
+  plans.find((p) => p.name === name)?.versions ?? [];
 
 const setup = (t: TestContext, connected = true) => {
   const dir = mkdtempSync(join(tmpdir(), 'heating-'));
@@ -44,19 +47,26 @@ const setup = (t: TestContext, connected = true) => {
       >,
     );
   const open = async () => (await (await call('GET', 'schedule')).json()) as Schedule;
-  const edited = ({ rooms, versions }: Schedule, from: string, to: string): Save => ({
-    text: versions[0].text.replace(from, to),
-    base: rooms,
-    at: versions[0].at,
+  const edited = (schedule: Schedule, from: string, to: string, plan = 'Normal'): Save => ({
+    plan,
+    text: versionsOf(schedule, plan)[0].text.replace(from, to),
+    base: schedule.rooms,
+    rev: schedule.rev,
   });
-  return { tado, tokenFile, clock, client, file, logs, call, open, edited };
+  /** Changes the plans with the state on screen as the base, as the app does. */
+  const act = async (path: string, body: object, status = 200) => {
+    const { rooms, rev } = await open();
+    const res = await call('POST', path, { base: rooms, rev, ...body });
+    assert.equal(res.status, status, path);
+    return res;
+  };
+  return { act, tado, tokenFile, clock, client, file, logs, call, open, edited };
 };
 
 test('without the PIN: nothing, not even reading', async (t) => {
   const { call, tado } = setup(t);
-  for (const [method, path] of ['GET schedule', 'POST save', 'POST login', 'POST login/check'].map(
-    (route) => route.split(' '),
-  )) {
+  const posts = 'save activate resolve copy rename remove login login/check'.split(' ');
+  for (const [method, path] of [['GET', 'schedule'], ...posts.map((path) => ['POST', path])]) {
     const body = method === 'POST' ? {} : undefined;
     assert.equal((await call(method, path, body, false)).status, 403, path);
   }
@@ -66,7 +76,7 @@ test('without the PIN: nothing, not even reading', async (t) => {
 test('save: sends only changed days, keeps names, comments and versions', async (t) => {
   const { tado, open, call, edited, file, logs } = setup(t);
   const first = await open();
-  assert.match(first.versions[0].text, /^\[Bad\]\nmo-so = 00:00 16, 06:00 21\n/);
+  assert.match(versionsOf(first)[0].text, /^\[Bad\]\nmo-so = 00:00 16, 06:00 21\n/);
   const week = 'mo-so = 00:00 16, 06:00 21';
   const save = edited(first, week, `${week}  # warm\nsa,so = 00:00 16, 08:00 20.5`);
   save.text = `HIGH = 21\n${save.text.replace('06:00 21', '06:00 HIGH')}`;
@@ -75,22 +85,108 @@ test('save: sends only changed days, keeps names, comments and versions', async 
   const saved: Schedule = await res.json();
   assert.deepEqual(tado.posts, ['Bad SATURDAY', 'Bad SUNDAY']);
   assert.deepEqual(
-    saved.versions.map((v) => v.by),
+    versionsOf(saved).map((v) => v.by),
     ['eltern', 'tado'],
   );
-  assert.match(saved.versions[0].text, /^HIGH = 21\n\n\[Bad\]\nmo-so = .* HIGH {2}# warm\nsa,so/);
-  assert.deepEqual(logs, ['🌡️ Heizplan: Bad sa-so']);
+  assert.match(
+    versionsOf(saved)[0].text,
+    /^HIGH = 21\n\n\[Bad\]\nmo-so = .* HIGH {2}# warm\nsa,so/,
+  );
+  assert.deepEqual(logs, ['🌡️ Normal: Bad sa-so']);
   assert.equal(statSync(file).mode & 0o777, 0o600);
   // opening again changes nothing
-  assert.deepEqual((await open()).versions, saved.versions);
+  assert.deepEqual(await open(), saved);
+});
 
-  // someone changes it in tado's app
-  tado.rooms[1].week[0] = [{ start: '00:00', temp: null }];
-  const { versions } = await open();
-  assert.equal(versions.length, 3);
-  assert.equal(versions[0].by, 'tado');
-  assert.match(versions[0].text, /HIGH {2}# warm/);
-  assert.match(versions[0].text, /mo = 00:00 aus {2}# aus tado/);
+const cold: Entry[] = [{ start: '00:00', temp: 15 }];
+
+test('several plans: copy, edit without sending, activate, rename, remove', async (t) => {
+  const { tado, open, act, edited, logs } = setup(t);
+  await act('copy', { plan: 'Normal', name: ' Urlaub ' });
+  await act('copy', { plan: 'Normal', name: 'urlaub' }, 400);
+  await act('copy', { plan: 'Normal', name: ' ' }, 400);
+  const opened = await open();
+  const text = '[Bad]\nmo-so = 00:00 15\n\n[Büro]\nmo-so = 00:00 16, 06:00 21\n';
+  await act('save', { ...edited(opened, '', '', 'Urlaub'), text });
+  assert.deepEqual(tado.posts, []);
+  assert.equal(versionsOf(await open())[0].text, versionsOf(opened)[0].text);
+
+  await act('activate', { plan: 'Urlaub' });
+  assert.equal(tado.posts.length, 7);
+  assert.deepEqual(tado.rooms[0].week[3], cold);
+  await act('remove', { plan: 'Urlaub' }, 400);
+  await act('rename', { plan: 'Urlaub', name: 'Normal' }, 400);
+  await act('rename', { plan: 'Urlaub', name: 'Reise' });
+  assert.equal((await open()).active, 'Reise');
+  await act('activate', { plan: 'Normal' });
+  await act('remove', { plan: 'Reise' });
+  const { plans, active } = await open();
+  assert.deepEqual([plans.map((p) => p.name), active], [['Normal'], 'Normal']);
+  assert.deepEqual(tado.rooms, home());
+  assert.equal(logs.length, 6);
+});
+
+test('changes in tado: kept out of the plans until someone decides', async (t) => {
+  const { tado, open, act, edited, logs } = setup(t);
+  await act('copy', { plan: 'Normal', name: 'Urlaub' });
+  await act('copy', { plan: 'Normal', name: 'Ferien' });
+  const before = await open();
+  for (const day of [0, 1, 2]) {
+    tado.rooms[1].week[day] = cold;
+  }
+  const changed = await open();
+  assert.deepEqual(changed.plans, before.plans);
+  await act('activate', { plan: 'Urlaub' }, 400);
+  // editing another day of the active plan neither sends nor adopts them
+  await act('save', edited(changed, '[Büro]\nmo-so', '[Büro]\nso = 00:00 17\nmo-sa'));
+  assert.deepEqual(tado.posts, ['Büro SUNDAY']);
+  assert.deepEqual(tado.rooms[1].week[0], cold);
+
+  tado.posts.length = 0;
+  await act(
+    'resolve',
+    { decisions: [{ room: 2, days: [0], plans: ['Normal', 'Weg'] }] },
+    409, // no such plan: never taken for "discard"
+  );
+  await act('resolve', { decisions: [{ room: 2, days: [0], plans: 'Normal' }] }, 400);
+  await act('resolve', {
+    decisions: [
+      { room: 2, days: [0], plans: ['Normal', 'Ferien'] },
+      { room: 2, days: [1], plans: ['Urlaub'] },
+    ],
+  });
+  assert.deepEqual(tado.posts, ['Büro TUESDAY']); // back to the active plan
+  const after = await open();
+  assert.match(versionsOf(after)[0].text, /^mo = 00:00 15 {2}# aus tado$/m);
+  assert.match(versionsOf(after, 'Ferien')[0].text, /^mo = 00:00 15 {2}# aus tado$/m);
+  assert.match(versionsOf(after, 'Urlaub')[0].text, /^di = 00:00 15 {2}# aus tado$/m);
+  assert.deepEqual(tado.rooms[1].week[2], cold); // wednesday: not decided yet
+
+  await act('resolve', { decisions: [{ room: 2, days: [2], plans: [] }] });
+  assert.equal(tado.rooms[1].week[2].length, 2);
+  assert.deepEqual((await open()).plans, after.plans);
+  assert.equal(logs.at(-1), '🌡️ aus tado: zurückgesetzt: Büro mi');
+});
+
+test('rooms added or renamed in tado reach every plan', async (t) => {
+  const { tado, open, act } = setup(t);
+  await act('copy', { plan: 'Normal', name: 'Urlaub' });
+  tado.rooms[0].name = 'WC';
+  tado.rooms.push({ id: 3, name: 'Flur', week: Array.from({ length: 7 }, () => cold) });
+  const schedule = await open();
+  for (const plan of ['Normal', 'Urlaub']) {
+    assert.match(versionsOf(schedule, plan)[0].text, /\[WC\][\s\S]*\[Flur\]\nmo-so = 00:00 15/);
+  }
+});
+
+test('the file from before there were plans becomes the plan Normal', async (t) => {
+  const { open, file, tado } = setup(t);
+  const text = '# warm\n[Bad]\nmo-so = 00:00 16, 06:00 21\n\n[Büro]\nmo-so = 00:00 16, 06:00 21\n';
+  const versions = [{ at: 5, by: 'eltern', text }];
+  writeFileSync(file, JSON.stringify({ ids: { Bad: 1, Büro: 2 }, versions }));
+  tado.rooms[0].week[0] = cold;
+  const { active, plans } = await open();
+  assert.deepEqual({ active, plans }, { active: 'Normal', plans: [{ name: 'Normal', versions }] });
 });
 
 test('save: refuses stale screens and wrong texts without sending anything', async (t) => {
@@ -104,21 +200,25 @@ test('save: refuses stale screens and wrong texts without sending anything', asy
   await refused({ ...save, text: save.text.replace('07:00', '7 Uhr') }, 400);
   await refused({ ...save, text: save.text.replace('21', '35') }, 400);
   await refused({ ...save, text: save.text.replace('[Bad]', '[Bath]') }, 400);
-  await refused({ ...save, at: save.at - 1 }, 409);
+  await refused({ ...save, rev: save.rev - 1 }, 409);
   tado.rooms[1].week[0] = [{ start: '00:00', temp: 18 }];
   await refused(save, 409);
   assert.deepEqual(tado.posts, []);
 });
 
-test('save: a failure halfway is reported, and the next opening shows what arrived', async (t) => {
-  const { tado, open, call, edited } = setup(t);
-  const save = edited(await open(), '06:00 21', '07:00 21');
+test('a failure halfway: the plan is kept and can be sent again', async (t) => {
+  const { tado, open, act, edited } = setup(t);
   tado.failAfter = 2;
-  assert.equal((await call('POST', 'save', save)).status, 502);
+  await act('save', edited(await open(), '06:00 21', '07:00 21'), 502);
   assert.equal(tado.posts.length, 2);
-  const { versions } = await open();
-  assert.equal(versions[0].by, 'tado');
-  assert.match(versions[0].text, /mo-di = 00:00 16, 07:00 21/);
+  const failed = await open();
+  assert.equal(failed.unsent, true);
+  assert.match(versionsOf(failed)[0].text, /mo-so = 00:00 16, 07:00 21/);
+  tado.failAfter = Number.POSITIVE_INFINITY;
+  await act('resolve', { decisions: [{ room: 1, days: [2, 3, 4, 5, 6], plans: [] }] });
+  assert.equal(tado.posts.length, 7);
+  assert.equal(tado.rooms[0].week[6][1].start, '07:00');
+  assert.equal((await open()).unsent, false);
 });
 
 test('an unreadable file is not replaced', async (t) => {

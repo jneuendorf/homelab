@@ -1,5 +1,6 @@
-// Keeps the text and tado in step. tado's values always win; the text keeps its names, comments
-// and layout wherever its values still fit. A 21 from tado is never turned into a name.
+// Brings values from tado into a plan's text, and finds where the two differ. The text keeps its
+// names, comments and layout wherever its values still fit. A 21 from tado is never turned into a
+// name.
 import { type Entry, type Room, sameEntries, type Week } from './logic.ts';
 import {
   type DayLine,
@@ -115,21 +116,16 @@ export const tidy = (text: string) => {
   return lines.join('\n');
 };
 
-/** The text after tado's schedule became `rooms`. Returns the same (tidy) text if the values match. */
-export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
-  const text = tidy(written);
-  const parsed = parse(text);
-  if (!parsed.rooms.length || parsed.problems.length) {
-    return { text: generate(rooms), ids: idsOf(rooms) };
-  }
-  // by id first, then by name: after a factory reset the same rooms come back with new ids
+/** Which of `rooms` each room of a text stands for. By id first, then by name: after a factory
+ *  reset the same rooms come back with new ids. */
+const matchRooms = (written: TextRoom[], ids: RoomIds, rooms: Room[]) => {
   const match = new Map<TextRoom, Room>();
   const free = new Set(rooms);
   for (const find of [
     (t: TextRoom, r: Room) => ids[t.name] === r.id,
     (t: TextRoom, r: Room) => t.name === r.name,
   ]) {
-    for (const textRoom of parsed.rooms.filter((r) => !match.has(r))) {
+    for (const textRoom of written.filter((r) => !match.has(r))) {
       const room = [...free].find((r) => find(textRoom, r));
       if (room) {
         match.set(textRoom, room);
@@ -137,6 +133,28 @@ export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
       }
     }
   }
+  return { match, free };
+};
+
+/** tado's rooms with the times a plan wants; rooms it doesn't have yet keep tado's. */
+export const planned = (text: string, rooms: Room[], ids = idsOf(rooms)): Room[] => {
+  const parsed = parse(text);
+  if (parsed.problems.length) {
+    return rooms;
+  }
+  const { match } = matchRooms(parsed.rooms, ids, rooms);
+  const weeks = new Map([...match].map(([written, room]) => [room, written.week]));
+  return rooms.map((room) => ({ ...room, week: weeks.get(room) ?? room.week }));
+};
+
+/** The text changed to say `rooms`. Returns the same (tidy) text if the values match. */
+export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
+  const text = tidy(written);
+  const parsed = parse(text);
+  if (!parsed.rooms.length || parsed.problems.length) {
+    return { text: generate(rooms), ids: idsOf(rooms) };
+  }
+  const { match, free } = matchRooms(parsed.rooms, ids, rooms);
 
   // one list per line: the line itself, then lines added below it
   const lines = text.split('\n').map((line) => [line]);
@@ -184,14 +202,14 @@ const matches = (text: string, rooms: Room[]) => {
 };
 
 /** What's wrong with the text, including rooms tado doesn't have. */
-export const check = (text: string, rooms: Room[]): Problem[] => {
+export const check = (text: string, names: string[]): Problem[] => {
   const { rooms: written, problems } = parse(text);
   const unknown = written
-    .filter((w) => w.name && !rooms.some((r) => r.name === w.name))
+    .filter((w) => w.name && !names.includes(w.name))
     .map(({ name, line, heading }) => ({
       line,
       ...heading,
-      message: `Zeile ${line + 1}: tado hat keinen Raum [${name}] (nur ${rooms.map((r) => r.name).join(', ')})`,
+      message: `Zeile ${line + 1}: tado hat keinen Raum [${name}] (nur ${names.join(', ')})`,
     }));
   return [...problems, ...unknown].sort((a, b) => a.line - b.line);
 };
@@ -208,14 +226,41 @@ export const changes = (text: string, rooms: Room[]): Change[] =>
       : [];
   });
 
-export type Conflict = { room: string; day: number; mine: Entry[]; tado: Entry[] };
-/** tado changed from `base` to `now` while someone edited: brings its changes into the edited text.
- *  Days changed on both sides are returned for a person to decide; `prefer` says which one wins. */
+const sameDay = (a: Change, b: Change) => a.room.id === b.room.id && a.day === b.day;
+
+/** What tado has (`after`) where it differs from the plan (`before`). */
+export const drift = (text: string, rooms: Room[]): Change[] =>
+  changes(text, rooms).map((c) => ({ ...c, before: c.after, after: c.before }));
+
+/** The days to send when a plan's text goes from `old` to `text`. Days that differ in tado but
+ *  weren't edited are left alone: a parent still has to decide about them. */
+export const edits = (text: string, old: string, rooms: Room[]): Change[] => {
+  const edited = changes(text, planned(old, rooms));
+  return changes(text, rooms).filter((c) => edited.some((e) => sameDay(c, e)));
+};
+
+/** The text with some days as tado has them; returned unchanged if there are none. */
+export const adopt = (text: string, days: Change[], rooms: Room[]) =>
+  merge(
+    text,
+    idsOf(rooms),
+    planned(text, rooms).map((room) => ({
+      ...room,
+      week: room.week.map(
+        (entries, day) =>
+          days.find((c) => c.room.id === room.id && c.day === day)?.after ?? entries,
+      ),
+    })),
+  ).text;
+
+export type Conflict = { room: string; day: number; mine: Entry[]; saved: Entry[] };
+/** The plan went from `base` to `now` while someone edited: brings its changes into the edited
+ *  text. Days changed on both sides are returned for a person to decide; `prefer` says which wins. */
 export const rebase = (
   text: string,
   base: Room[],
   now: Room[],
-  prefer: 'mine' | 'tado' = 'mine',
+  prefer: 'mine' | 'saved' = 'mine',
 ) => {
   const conflicts: Conflict[] = [];
   const written = parse(text).rooms;
@@ -230,7 +275,7 @@ export const rebase = (
         return room.week[day];
       }
       if (!sameEntries(room.week[day], old[day]) && !sameEntries(room.week[day], mine[day])) {
-        conflicts.push({ room: room.name, day, mine: mine[day], tado: room.week[day] });
+        conflicts.push({ room: room.name, day, mine: mine[day], saved: room.week[day] });
         return prefer === 'mine' ? mine[day] : room.week[day];
       }
       return mine[day];

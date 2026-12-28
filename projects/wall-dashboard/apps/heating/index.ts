@@ -1,5 +1,5 @@
-// Heizung: the tado X heating schedule as text, for the parents (listed while unlocked). tado's
-// schedule is the one that counts; the server keeps the text, so names and comments survive.
+// Heizung: heating plans for tado X as text (normal, vacation …), for the parents (listed while
+// unlocked). One plan is active, i.e. in tado; the server keeps the texts of all.
 import { defineApp } from '#sdk';
 
 export const heating = defineApp<Record<string, never>>({

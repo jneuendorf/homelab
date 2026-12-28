@@ -2,7 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { remember, type Version } from './history.ts';
 import { type Entry, fromBlocks, type Room, toBody, type Week } from './logic.ts';
-import { changes, check, generate, merge, rebase, tidy } from './merge.ts';
+import {
+  adopt,
+  changes,
+  check,
+  drift,
+  edits,
+  generate,
+  merge,
+  planned,
+  rebase,
+  tidy,
+} from './merge.ts';
 import { daysText, parse } from './text.ts';
 
 const text = `LOW = 16
@@ -95,7 +106,7 @@ test('parse: mistakes are reported with their line, all at once', () => {
   assert.match(parse('LOW = 99').problems[0].message, /99° geht nicht/);
   assert.match(parse('A = 16\na = 17').problems[0].message, /schon definiert/);
   assert.equal(parse('[A]\nmo = 1\ndi = 2\n[B]\nmo 00:00 16').problems.length, 3);
-  assert.match(check('[Keller]\nmo-so = 00:00 16', roomsOf(text))[0].message, /nur Bad, Büro/);
+  assert.match(check('[Keller]\nmo-so = 00:00 16', ['Bad', 'Büro'])[0].message, /nur Bad, Büro/);
 });
 
 test('tidy: an empty line above every room', () => {
@@ -222,8 +233,35 @@ test('rebase: both sides changed', () => {
     [['Büro', 3]],
   );
   assert.equal(same.text, edited);
-  const theirs = rebase(edited, base, withDays(base, 1, [3], [['00:00', 18]]), 'tado').text;
+  const theirs = rebase(edited, base, withDays(base, 1, [3], [['00:00', 18]]), 'saved').text;
   assert.match(theirs, /09:00 HIGH\ndo = 00:00 18 /);
+});
+
+test('drift: goes into any plan, and editing leaves undecided days alone', () => {
+  const rooms = withDays(roomsOf(text), 1, [0, 1], [['00:00', 18]]);
+  const found = drift(text, rooms);
+  assert.deepEqual(
+    found.map((c) => [c.room.name, c.day, c.before.length, c.after]),
+    [0, 1].map((day) => ['Büro', day, 2, [{ start: '00:00', temp: 18 }]]),
+  );
+  const vacation = 'AWAY = 15\n\n[Bad]\nmo-so = 00:00 AWAY\n\n[Büro]\nmo-so = 00:00 AWAY # leer\n';
+  assert.equal(
+    adopt(vacation, found.slice(0, 1), rooms),
+    vacation.replace('# leer\n', '# leer\nmo = 00:00 18  # aus tado\n'),
+  );
+  assert.equal(adopt(vacation, [], rooms), vacation);
+  // only the edited day is sent; monday stays a question, tuesday is edited on top of it
+  const edited = `${text}di = 00:00 19\nmi = 00:00 19\n`;
+  assert.deepEqual(
+    edits(edited, text, rooms).map((c) => [c.day, c.before[0].temp]),
+    [
+      [1, 18],
+      [2, 16],
+    ],
+  );
+  // a room the plan doesn't have yet takes tado's times
+  const flur = { id: 3, name: 'Flur', week: rooms[1].week };
+  assert.deepEqual(planned(text, [...rooms, flur]), [...roomsOf(text), flur]);
 });
 
 test('history keeps the last versions, without repeats', () => {
