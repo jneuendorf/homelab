@@ -104,6 +104,8 @@ assert o.mount_problems(bind, host, [*inside, *host[2:]]) == []
 assert o.mount_problems([("/rpool/bulk/docs", "/srv")], host, [("ct", "/"), ("docs", "/srv")]) == []
 late = [("root", "/"), ("usb", "/mnt/off")]
 assert o.mount_problems([("/mnt/off", "/mnt/off")], late, [("ct", "/"), ("root", "/mnt/off")])
+plugged_in = [("ct", "/"), ("root", "/mnt/off"), ("usb", "/mnt/off")]
+assert o.mount_problems([("/mnt/off", "/mnt/off")], late, plugged_in) == [], "the last mount counts"
 
 assert o.uses([("/d/docs/uni", "/x")], "/d/docs") and o.uses([("/d", "/x")], "/d/docs")
 assert not o.uses([("/d/photos", "/x")], "/d/docs")

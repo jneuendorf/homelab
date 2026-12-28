@@ -250,9 +250,9 @@ def space(needed, free, size):
 
 def filesystem_of(mounts, path):
     """The device of the innermost mount that contains `path`. `mounts`: [(device, mount point)]"""
-    best = max(
-        (m for m in mounts if within(path, m[1])), key=lambda m: len(m[1].rstrip("/")), default=None
-    )
+    # of several mounts at the same place, the last one covers the others, and `max` takes the first
+    around = [m for m in reversed(mounts) if within(path, m[1])]
+    best = max(around, key=lambda m: len(m[1].rstrip("/")), default=None)
     return best and best[0]
 
 
