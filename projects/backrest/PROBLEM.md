@@ -71,8 +71,10 @@ ZFS mirroring and snapshots don't replace a backup: they are part of the same po
 
 The I/O errors may mean the drive was unplugged while mounted, or that it is failing. This is unknown.
 
-The container also only sees the drive if it is **mounted on the host before the container starts**.
-Otherwise `/mnt/ssd-offsite` in the container is a plain folder on the internal pool.
+The container doesn't need a restart to see the drive: mounting and unmounting it on the host also takes
+effect in the running container (tested 2026-12-28). There is one trap. If the container **starts while the
+drive is mounted**, it keeps holding it, so the drive is still in use after the host has unmounted it.
+Unplugging it then can damage it. This may explain the I/O errors, but there is no proof.
 
 ## Done on 2026-12-26
 
@@ -98,50 +100,30 @@ To undo: `pct set 100 --delete mp3,mp4`. The previous configuration is saved on 
 
 ## Remaining steps
 
-They need the off-site drive. Don't skip any, because the drive had I/O errors.
-
-**1. Before connecting the drive, pause the automatic jobs.** In Backrest, disable the repository's prune
-and check schedules (next run: 28 December, 22:40). A prune rewrites data and must not start on its own
-on a drive that may be failing.
-
-**2. Connect it and mount it read-only,** then look for errors:
+They need the off-site drive. Connect it, then run this in a terminal and answer its questions:
 
 ```bash
-mount -o ro /mnt/ssd-offsite
-smartctl -a /dev/disk/by-label/ssd-offsite
-journalctl -k --since "10 min ago" | grep -iE "error|usb|ext4"
+ssh -t pve /opt/homelab/projects/backrest/offsite-round.sh
 ```
 
-If the read-only mount is refused because the file system wasn't unmounted cleanly, stop and look into it
-instead of forcing it.
+[`offsite-round.sh`](offsite-round.sh) stops with an explanation as soon as something isn't as expected. It can
+be interrupted and run again at any time.
 
-**3. Check the repository while it is still read-only.** It asks for the repository password:
+1. **Check without writing:** health of the drive, state of its file system, 10 % of the stored data, and
+   read errors reported by the kernel.
+2. **Check the space,** counting only what the drive doesn't have yet.
+3. **Back up:** you click "Backup Now" in Backrest. The total should be about 1,200 GB (899 GB before, plus
+   302 GB from the pool).
+4. **Prove it:** every source must be in the backup, and one random file from each is restored and compared
+   with the original.
+5. **Release the drive:** it says "SAFE TO UNPLUG" only when nothing holds the drive any more.
 
-```bash
-restic -r /mnt/ssd-offsite/restic --no-lock check --read-data-subset=10%
-```
+To give up halfway, run it with `unplug`. Never unplug the drive before it says that this is safe.
 
-If it reports errors, stop: don't back up, prune or repair. Copy what is readable first.
+Backrest's schedules can stay as they are. The backup plan has none on purpose, because the drive is usually
+away. The monthly prune and check fail while it is away, and send an email.
 
-**4. Make it writable and restart the container,** so that it sees the drive instead of the empty folder:
-
-```bash
-mount -o remount,rw /mnt/ssd-offsite && pct reboot 100
-```
-
-```bash
-pct exec 100 -- grep -E ' /(rpool|mnt)/' /proc/mounts
-```
-
-This must list five mounts, with `/mnt/ssd-offsite` as `ext4`. If it says `zfs`, the container doesn't see
-the drive.
-
-**5. Back up in Backrest.** The total should be about 1,200 GB (899 GB before, plus 302 GB from the pool).
-If it stays at about 899 GB, the datasets are missing. Check the free space on the drive first.
-
-**6. Restore one file from `docs` and one from `photos`,** and open both. Then enable the schedules again.
-
-### Until step 6 has passed
+### Until the script has finished once
 
 - Keep iCloud, and don't delete photos from it.
 - Don't delete the photo and document originals on the on-site SSD.

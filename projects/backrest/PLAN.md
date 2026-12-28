@@ -6,7 +6,8 @@ replaces none of them.
 
 Status 2026-12-27:
 
-- **Phase 0:** mounts fixed and tested, the rest waits for the off-site drive ([PROBLEM.md](PROBLEM.md)).
+- **Phase 0:** mounts fixed and tested. The rest waits for the off-site drive and is one script:
+  [`offsite-round.sh`](offsite-round.sh) ([PROBLEM.md](PROBLEM.md#remaining-steps)).
 - **Phase 1:** done. See [Terminal report](#terminal-report).
 - **Phase 2:** done, running in container `status`. The page shows the same states as the report, and
   Uptime Kuma sent an email a minute after the reports stopped (tested with a 60-second interval).
@@ -433,13 +434,13 @@ only on the pool.
 
 ### Actions (phase 4)
 
-| Action                | Steps                                                                                                                             |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Off-site round**    | mount drive → restart Backrest container → check repository → check space → back up → save file list → unmount → "safe to unplug" |
-| **Back up now**       | start one Backrest plan                                                                                                           |
-| **Snapshot now**      | take a ZFS snapshot                                                                                                               |
-| **Export containers** | run the sweep                                                                                                                     |
-| **Drive is away**     | you confirm that it left the house, since software can't tell                                                                     |
+| Action                | Steps                                                                                                                |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Off-site round**    | what [`offsite-round.sh`](offsite-round.sh) does: check → back up → compare and restore → unmount → "safe to unplug" |
+| **Back up now**       | start one Backrest plan                                                                                              |
+| **Snapshot now**      | take a ZFS snapshot                                                                                                  |
+| **Export containers** | run the sweep                                                                                                        |
+| **Drive is away**     | you confirm that it left the house, since software can't tell                                                        |
 
 The page can only send one of these fixed names, never a command or path. A failed step stops the chain.
 **No deleting, pruning or restoring from the page;** that stays in Backrest.
