@@ -6,8 +6,8 @@ replaces none of them.
 
 Status 2026-12-27:
 
-- **Phase 0:** mounts fixed and tested. The rest waits for the off-site drive and is one script:
-  [`offsite-round.sh`](offsite-round.sh) ([PROBLEM.md](PROBLEM.md#remaining-steps)).
+- **Phase 0:** done. The off-site backup contains every source, and test restores matched. To repeat it:
+  [`offsite-round.sh`](offsite-round.sh) ([PROBLEM.md](PROBLEM.md#off-site-round)).
 - **Phase 1:** done. See [Terminal report](#terminal-report).
 - **Phase 2:** done, running in container `status`. The page shows the same states as the report, and
   Uptime Kuma sent an email a minute after the reports stopped (tested with a 60-second interval).

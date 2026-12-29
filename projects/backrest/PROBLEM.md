@@ -1,14 +1,14 @@
 # Backrest doesn't back up the ZFS datasets
 
-Found 2026-12-23. **Status 2026-12-26: mounts fixed and tested, but no new off-site backup yet.** That needs
-the off-site drive, see [Remaining steps](#remaining-steps).
+Found 2026-12-23. **Solved 2026-12-29:** the off-site backup contains every source, and one random file from
+each was restored and compared. How to repeat it: [Off-site round](#off-site-round).
 
 ## Summary
 
 - The Backrest container saw `/rpool/bulk/docs` and `/rpool/bulk/photos` as **empty folders**, so its
-  backups contain neither. Backrest reported success anyway. The container now sees both.
-- The off-site drive had **I/O errors** on 2026-09-23. No repository check has succeeded since then.
-- The last off-site backup is from 2026-09-16.
+  backups until September contain neither. Backrest reported success anyway. The container now sees both.
+- The off-site drive had **I/O errors** on 2026-09-23. It had been unplugged without
+  unmounting. The repository has since passed a check, before and after the new backup.
 
 ## Problem 1: the mount leaves out child datasets
 
@@ -98,9 +98,9 @@ The paths in the container are unchanged, so the Backrest plan stays as it is.
 To undo: `pct set 100 --delete mp3,mp4`. The previous configuration is saved on the host as
 `/root/ct100-before-mount-fix-2026-12-26-0117.conf`.
 
-## Remaining steps
+## Off-site round
 
-They need the off-site drive. Connect it, then run this in a terminal and answer its questions:
+Connect the off-site drive, then run this in a terminal and answer its questions:
 
 ```bash
 ssh -t pve /opt/homelab/projects/backrest/offsite-round.sh
@@ -112,22 +112,21 @@ be interrupted and run again at any time.
 1. **Check without writing:** health of the drive, state of its file system, 10 % of the stored data, and
    read errors reported by the kernel.
 2. **Check the space,** counting only what the drive doesn't have yet.
-3. **Back up:** you click "Backup Now" in Backrest. The total should be about 1,200 GB (899 GB before, plus
-   302 GB from the pool).
+3. **Back up:** you click "Backup Now" in Backrest. The first time it was about 1,200 GB in total.
 4. **Prove it:** every source must be in the backup, and one random file from each is restored and compared
    with the original.
 5. **Release the drive:** it says "SAFE TO UNPLUG" only when nothing holds the drive any more.
 
 To give up halfway, run it with `unplug`. Never unplug the drive before it says that this is safe.
+Once the drive has left the house: `backup-overview mark offsite-repo away && backup-overview publish`.
 
 Backrest's schedules can stay as they are. The backup plan has none on purpose, because the drive is usually
 away. The monthly prune and check fail while it is away, and send an email.
 
-### Until the script has finished once
+### Until there is an on-site repository
 
 - Keep iCloud, and don't delete photos from it.
 - Don't delete the photo and document originals on the on-site SSD.
-- Don't reorganize `docs`: the changes would exist only on the pool.
 
 ## Preventing a repeat
 
