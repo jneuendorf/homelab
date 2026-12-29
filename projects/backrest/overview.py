@@ -105,7 +105,9 @@ def scan(root):
         folder = todo.pop()
         try:
             with os.scandir(folder) as entries:
-                for e in entries:
+                entries = list(entries)
+                tag = [e for e in entries if e.name == "CACHEDIR.TAG" and is_cache_tag(e.path)]
+                for e in tag or entries:  # like restic --exclude-caches, which Backrest always uses
                     if is_junk(e.name):
                         continue
                     if e.is_dir(follow_symlinks=False):
@@ -116,6 +118,12 @@ def scan(root):
         except OSError as err:
             errors.append(f"{folder}: {err.strerror}")
     return files, errors
+
+
+def is_cache_tag(path):
+    """Programs mark folders like this that they can recreate, https://bford.info/cachedir/"""
+    with open(path, "rb") as f:
+        return f.read(43) == b"Signature: 8a477f597d28d172789f06886806bc55"
 
 
 def is_junk(name):

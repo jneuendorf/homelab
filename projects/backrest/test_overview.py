@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import shutil
 import sys
 import tempfile
 import tomllib
@@ -152,6 +153,15 @@ with tempfile.TemporaryDirectory() as tmp:
     for name in ("ä b/f.txt", "empty", ".DS_Store", "ä b/.Trashes/x"):
         Path(root, name).write_text("" if name == "empty" else "hi")
     os.symlink("empty", root + "/link")
+    found, errors = o.scan(root)
+    for name, tag in (("cache", b"Signature: 8a477f597d28d172789f06886806bc55\n"), ("fake", b"no")):
+        os.makedirs(f"{root}/{name}/sub")
+        Path(root, name, "CACHEDIR.TAG").write_bytes(tag)
+        Path(root, name, "sub/x").write_text("x")
+    cached = {p for p in o.scan(root)[0] if p.startswith(("cache/", "fake/"))}
+    assert cached == {"cache/CACHEDIR.TAG", "fake/CACHEDIR.TAG", "fake/sub/x"}, "like restic"
+    shutil.rmtree(root + "/cache")
+    shutil.rmtree(root + "/fake")
     found, errors = o.scan(root)
     assert set(found) == {"ä b/f.txt", "empty"} and not errors
     iso = "2026-12-26T01:34:50.482775998+01:00"
