@@ -23,7 +23,7 @@ pveam update >/dev/null
 ARCH="$(dpkg --print-architecture)"  # the catalog lists amd64 and arm64 builds side by side
 TMPL="$(pveam available --section system | awk -v n="$TEMPLATE_NAME" -v a="_$ARCH." '$2 ~ n && index($2, a) {print $2}' | sort -V | tail -1)"
 [ -n "$TMPL" ] || { warn "no '$TEMPLATE_NAME' template in the catalog"; exit 1; }
-if ! pveam list "$STORAGE_TMPL" | grep -q "$TMPL"; then
+if ! grep -qF "$TMPL" < <(pveam list "$STORAGE_TMPL"); then
   log "downloading template $TMPL"
   pveam download "$STORAGE_TMPL" "$TMPL" >/dev/null
 fi

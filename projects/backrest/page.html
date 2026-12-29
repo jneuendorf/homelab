@@ -1,0 +1,739 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Backup overview</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <!-- web.py allows exactly this style and script by their hash, so nothing else can run here -->
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#fff, #14181b);
+        --ink: light-dark(#15191c, #eceff1);
+        --soft: light-dark(#59646b, #a3aeb5);
+        --line: light-dark(#cfd6da, #3a444a);
+        --panel: light-dark(#eff3f5, #1d2327);
+        --bad: light-dark(#c01c1c, #ff8078);
+        --warn: light-dark(#8a5a00, #f0b849);
+        --good: light-dark(#17703a, #6fd092);
+        --open: light-dark(#44598a, #a5b8ee);
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      header,
+      section,
+      #message {
+        max-width: 1160px;
+        margin: 0 auto;
+        padding: 20px max(16px, 3vw);
+      }
+      header {
+        padding-top: 36px;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(30px, 5vw, 46px);
+        line-height: 1.08;
+        letter-spacing: -0.02em;
+        text-wrap: balance;
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 22px;
+      }
+      h3 {
+        margin: 22px 0 4px;
+        font-size: 17px;
+      }
+      p {
+        margin: 8px 0;
+        max-width: 70ch;
+      }
+      .soft {
+        color: var(--soft);
+        font-size: 14px;
+      }
+      .tools {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      input,
+      button {
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1px solid var(--soft);
+        border-radius: 6px;
+        background: var(--bg);
+        color: inherit;
+        font: inherit;
+      }
+      input {
+        flex: 1 1 240px;
+        max-width: 420px;
+      }
+      button {
+        cursor: pointer;
+      }
+      :focus-visible {
+        outline: 3px solid var(--open);
+        outline-offset: 2px;
+      }
+      code {
+        overflow-wrap: anywhere;
+      }
+      #stale:not(:empty) {
+        padding: 10px 14px;
+        border-radius: 6px;
+        background: var(--bad);
+        color: var(--bg);
+        font-weight: 600;
+      }
+      /* one source and the lines to its destinations */
+      .source {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        margin-bottom: 14px;
+      }
+      .from {
+        padding: 14px 16px;
+        border-radius: 8px;
+        background: var(--panel);
+      }
+      .from b {
+        display: block;
+        font-size: 18px;
+      }
+      .state {
+        font-weight: 650;
+      }
+      #counts .state {
+        margin-right: 14px;
+      }
+      .is-safe,
+      .is-current,
+      .is-up,
+      .is-fits {
+        color: var(--good);
+      }
+      .is-at-risk,
+      .is-absent,
+      .is-overdue,
+      .is-down,
+      .is-may-not-fit {
+        color: var(--bad);
+      }
+      .is-behind,
+      .is-accepted,
+      .is-pending,
+      .is-maintenance,
+      .is-tight {
+        color: var(--warn);
+      }
+      .is-unknown,
+      .is-planned {
+        color: var(--open);
+      }
+      ul {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .to {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+      .to li {
+        position: relative;
+        padding: 8px 0 8px 58px;
+      }
+      .to li::before,
+      .to li::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        border: 0 solid var(--soft);
+      }
+      .to li::before {
+        top: 20px;
+        width: 46px;
+        border-top-width: 2px;
+      }
+      .to li.is-planned::before {
+        border-top-style: dashed;
+      }
+      .to li:not(:only-child)::before {
+        left: 20px;
+        width: 26px;
+      }
+      .to li:not(:only-child)::after {
+        left: 20px;
+        top: 0;
+        bottom: 0;
+        border-left-width: 2px;
+      }
+      .to li:first-child:not(:only-child)::after {
+        top: 20px;
+      }
+      .to li:last-child:not(:only-child)::after {
+        bottom: calc(100% - 21px);
+      }
+      .to li > * {
+        color: var(--ink);
+      }
+      .to li > .soft {
+        color: var(--soft);
+      }
+      .bar {
+        height: 6px;
+        max-width: 320px;
+        margin: 5px 0;
+        border-radius: 3px;
+        background: var(--line);
+        overflow: hidden;
+      }
+      .bar i {
+        display: block;
+        height: 100%;
+        background: var(--good);
+      }
+      .bar.used i {
+        background: var(--open);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+      }
+      th,
+      td {
+        padding: 8px 14px 8px 0;
+        border-bottom: 1px solid var(--line);
+        text-align: left;
+        vertical-align: top;
+        overflow-wrap: anywhere;
+      }
+      th {
+        color: var(--soft);
+        font-weight: 500;
+        font-size: 14px;
+      }
+      .name,
+      td[data-label='Snapshot'] {
+        white-space: nowrap;
+      }
+      td.size {
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      /* the nesting of datasets: lines over the whole row, so they join across paddings and borders */
+      .tree {
+        --middle: 19px; /* of the first line of text */
+      }
+      .tree td:first-child {
+        position: relative;
+        padding-left: calc(var(--depth) * 22px);
+      }
+      .line {
+        position: absolute;
+        left: calc(var(--level) * 22px + 6px);
+        top: -1px;
+        bottom: -1px;
+        border-left: 2px solid var(--soft);
+      }
+      .line.last {
+        bottom: auto;
+        height: calc(var(--middle) + 2px);
+      }
+      .line.children {
+        top: calc(var(--middle) + 13px);
+      }
+      .line.branch::after,
+      .line.last::after {
+        content: '';
+        position: absolute;
+        top: var(--middle);
+        width: 11px;
+        border-top: 2px solid var(--soft);
+      }
+      .filtered .line {
+        display: none; /* a search hides rows, so the lines would lead nowhere */
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 640px) {
+        .source {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        thead {
+          display: none;
+        }
+        tr {
+          display: grid;
+          padding: 10px 0;
+          border-bottom: 1px solid var(--line);
+        }
+        td {
+          padding-block: 1px;
+          border: 0;
+        }
+        td:empty {
+          display: none;
+        }
+        .tree {
+          --middle: 22px;
+        }
+        .tree tr {
+          position: relative;
+          padding-left: calc(var(--depth) * 22px + 22px);
+        }
+        .tree td:first-child {
+          position: static;
+          margin-left: -22px;
+          padding-left: 0;
+        }
+        td[data-label]::before {
+          content: attr(data-label) ': ';
+          color: var(--soft);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="message" role="status">Loading…</div>
+    <main id="main" hidden>
+      <header>
+        <h1 id="title"></h1>
+        <p id="counts"></p>
+        <p id="stale" role="alert"></p>
+        <p id="age" class="soft"></p>
+        <div class="tools">
+          <input
+            id="search"
+            type="search"
+            placeholder="Where is…? e.g. films"
+            aria-label="Search data"
+          />
+          <button id="logout">Sign out</button>
+        </div>
+        <p id="nothing" hidden>Nothing found.</p>
+      </header>
+      <section id="warnings"></section>
+      <section>
+        <h2>Sources and their backups</h2>
+        <div id="sources"></div>
+      </section>
+      <section id="destinations"></section>
+      <section id="map"></section>
+      <section id="containers"></section>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const SIGN = { safe: '✓', accepted: '~', behind: '↻', 'at risk': '✗', unknown: '?' };
+      const STALE_HOURS = 3; // the collector runs every hour
+
+      // Names of files and folders only ever become text, never markup
+      function el(tag, className, ...children) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        node.append(...children.filter((child) => child != null && child !== ''));
+        return node;
+      }
+      const slug = (state) => `is-${state.replaceAll(' ', '-')}`;
+      const number = (n) => n.toLocaleString('en');
+      const files = (n) => `${number(n)} ${n === 1 ? 'file' : 'files'}`;
+      const day = (t) => (t ? new Date(t * 1000).toLocaleDateString('en-CA') : 'never');
+      function size(n) {
+        if (n == null) return '?';
+        if (n >= 10e9) return `${Math.round(n / 1e9)} GB`;
+        return n >= 1e8 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.round(n / 1e6)} MB`;
+      }
+      function bar(share, className = '') {
+        const fill = el('i');
+        fill.style.width = `${Math.max(0, Math.min(100, share * 100))}%`;
+        return el('div', `bar ${className}`, fill);
+      }
+      function findable(node, ...words) {
+        node.dataset.find = words.flat().filter(Boolean).join(' ').toLowerCase();
+        return node;
+      }
+      function table(head, rows) {
+        const body = el('tbody');
+        for (const [words, ...cells] of rows) {
+          const row = findable(el('tr'), words);
+          cells.forEach((cell, i) => {
+            const td = el('td', i === 1 && head[1] === 'Size' ? 'size' : '', cell);
+            if (i > 0 && td.hasChildNodes()) td.dataset.label = head[i];
+            row.append(td);
+          });
+          body.append(row);
+        }
+        const titles = el('tr', '', ...head.map((title) => el('th', '', title)));
+        return el('table', '', el('thead', '', titles), body);
+      }
+
+      // The report draws the nesting for the terminal, three characters per level: '│  ├─ '
+      function treeTable(datasets, head, rows) {
+        const node = table(head, rows);
+        node.classList.add('tree');
+        datasets.forEach((d, i) => {
+          const row = node.tBodies[0].rows[i];
+          const depth = d.tree.length / 3;
+          const kinds = [...d.tree].filter((_, at) => at % 3 === 0);
+          const lines = kinds.map((sign) => ({ '│': 'pass', '├': 'branch', '└': 'last' })[sign]);
+          if (datasets[i + 1]?.name.startsWith(`${d.name}/`)) lines.push('children');
+          row.style.setProperty('--depth', depth);
+          lines.forEach((kind, level) => {
+            if (!kind) return;
+            const line = el('i', `line ${kind}`);
+            line.style.setProperty('--level', level);
+            row.cells[0].append(line);
+          });
+        });
+        return node;
+      }
+
+      // 'samba gets the folder Studium as /srv/Studium'
+      function seen(s, mount) {
+        const part = s.path === mount ? 'it' : `the folder ${s.path.slice(mount.length + 1)}`;
+        return `${s.container} gets ${part} as ${s.at}${s.read_only ? ', read-only' : ''}`;
+      }
+
+      function sourceCard(name, s) {
+        const from = el(
+          'div',
+          'from',
+          el('b', '', name),
+          el('span', `state ${slug(s.state)}`, `${SIGN[s.state]} ${s.state}`),
+          el('div', '', s.files == null ? 'not listed yet' : `${size(s.bytes)}, ${files(s.files)}`),
+          el('div', 'soft', `${s.path} on ${s.device}`),
+          s.used_by.length ? el('div', 'soft', `used by ${s.used_by.join(', ')}`) : null,
+          ...s.reasons
+            .filter((reason) => !s.targets.some((t) => reason === `${t.name}: ${t.why}`)) // shown there
+            .map((reason) => el('div', 'soft', reason)),
+        );
+        if (s.migration) {
+          const { missing, changed } = s.migration.not_arrived;
+          let text = `${files(missing + changed)} missing or different there`;
+          if (!(missing + changed)) {
+            text = `everything has arrived, ${s.migration.target_safe ? 'can be retired' : 'but keep it until the new place is safe'}`;
+          }
+          from.append(el('div', 'soft', `Moving to ${s.migration.to}: ${text}`));
+        }
+        const to = el('ul', 'to');
+        for (const t of s.targets) {
+          const item = el(
+            'li',
+            slug(t.status),
+            el(
+              'div',
+              '',
+              el('b', '', t.name),
+              ' ',
+              el('span', `state ${slug(t.status)}`, t.status),
+            ),
+          );
+          if (t.missing != null && s.bytes) item.append(bar(1 - t.bytes / s.bytes));
+          if (t.why) item.append(el('div', 'soft', t.why));
+          if (t.missing || t.changed) {
+            const where = Object.keys(t.folders)
+              .map((folder) => (folder === '.' ? 'the top folder' : folder))
+              .join(', ');
+            item.append(
+              el(
+                'div',
+                'soft',
+                `${files(t.missing)} missing, ${number(t.changed)} changed, ${size(t.bytes)}. Most in ${where}`,
+              ),
+            );
+          }
+          if (t.deleted_at_source) {
+            item.append(
+              el('div', 'soft', `still keeps ${files(t.deleted_at_source)} deleted at the source`),
+            );
+          }
+          to.append(item);
+        }
+        const targets = s.targets.map((t) => t.name);
+        return findable(
+          el('div', 'source', from, to),
+          name,
+          s.path,
+          s.device,
+          s.state,
+          s.used_by,
+          targets,
+        );
+      }
+
+      function show({ report: r, services, kuma, now }) {
+        const sources = Object.entries(r.sources);
+        const count = (state) => sources.filter(([, s]) => s.state === state).length;
+        const risk = count('at risk');
+        const unknown = count('unknown');
+        const total = `${sources.length} ${sources.length === 1 ? 'source' : 'sources'}`;
+        $('title').textContent = risk
+          ? `${risk} of ${total} ${risk === 1 ? 'is' : 'are'} at risk`
+          : unknown
+            ? `${unknown} of ${total} can’t be confirmed`
+            : `Nothing is at risk`;
+        $('counts').replaceChildren(
+          ...Object.keys(SIGN)
+            .filter(count)
+            .flatMap((state) => [
+              el('span', `state ${slug(state)}`, `${SIGN[state]} ${count(state)} ${state}`),
+              '   ',
+            ]),
+        );
+        const hours = (now - r.time) / 3600;
+        $('stale').textContent =
+          hours > STALE_HOURS
+            ? `This report is ${Math.round(hours)} hours old. The collector has stopped.`
+            : '';
+        $('age').textContent = `Report from ${new Date(r.time * 1000).toLocaleString('en-GB')}`;
+
+        const notes = [
+          ...r.warnings,
+          ...r.unassigned.map((path) => `${path} belongs to no source`),
+        ];
+        $('warnings').replaceChildren(
+          el('h2', '', 'Needs attention'),
+          el('ul', '', ...notes.map((note) => findable(el('li', 'is-at-risk', `✗ ${note}`), note))),
+        );
+
+        const order = ['at risk', 'unknown', 'behind', 'accepted', 'safe'];
+        sources.sort(([, a], [, b]) => order.indexOf(a.state) - order.indexOf(b.state));
+        $('sources').replaceChildren(...sources.map(([name, s]) => sourceCard(name, s)));
+
+        $('destinations').replaceChildren(
+          el('h2', '', 'Destinations'),
+          table(
+            ['Name', 'State', 'Last backup', 'Last check', 'Space'],
+            Object.entries(r.destinations).map(([name, d]) => [
+              [name, d.device],
+              el('b', '', name),
+              d.planned ? 'planned' : d.connected ? 'connected' : 'not connected',
+              day(d.backup_time),
+              day(d.checked),
+              el(
+                'div',
+                '',
+                el('span', `state ${slug(d.space)}`, d.space),
+                `, needs up to ${size(d.needed)}, ${size(d.free)} free`,
+                d.free_at ? ` on ${day(d.free_at)}` : '',
+                d.unlisted.length
+                  ? `. Not counted, because not listed yet: ${d.unlisted.join(', ')}`
+                  : '',
+              ),
+            ]),
+          ),
+        );
+
+        const map = [
+          el('h2', '', 'Storage map'),
+          el(
+            'p',
+            'soft',
+            'Disks form a pool, and all datasets in it share its space. Each dataset is a file system of its own: a container that gets a folder doesn’t get the datasets nested in it. Sizes include snapshots and everything nested below.',
+          ),
+        ];
+        for (const p of r.pools) {
+          const datasets = r.datasets.filter((d) => d.name.split('/')[0] === p.name);
+          map.push(
+            el(
+              'div',
+              'part',
+              el('h3', '', `Pool ${p.name}`),
+              el(
+                'div',
+                'soft',
+                `${p.layout}, ${p.health}, ${p.full} % full, last scrub ${day(p.scrub)}, ${p.errors ?? '?'} errors`,
+              ),
+              bar(p.full / 100, 'used'),
+              el('ul', 'soft', ...p.disks.map((d) => el('li', '', `Disk ${d.name}: ${d.state}`))),
+              treeTable(
+                datasets,
+                ['Dataset', 'Size', 'Mounted at', 'Content', 'Containers', 'Snapshot'],
+                datasets.map((d) => {
+                  const what = [
+                    d.source.length
+                      ? `Source ${d.source.join(', ')}`
+                      : d.container && `Container ${d.container}`,
+                    d.purpose,
+                  ].filter(Boolean);
+                  return [
+                    [d.name, d.mount, d.source, d.container, d.purpose].concat(
+                      d.seen_by.flatMap((s) => [s.container, s.path, s.at]),
+                    ),
+                    el('span', 'name', d.name.split('/').at(-1)),
+                    size(d.used),
+                    d.mounted ? d.mount : el('span', 'state is-at-risk', '✗ not mounted'),
+                    what.join(' · ') || (d.refer < 1e6 ? 'parent folder' : 'purpose not set'),
+                    d.seen_by.length
+                      ? el('ul', '', ...d.seen_by.map((s) => el('li', '', seen(s, d.mount))))
+                      : '',
+                    d.last_snapshot ? day(d.last_snapshot) : 'none',
+                  ];
+                }),
+              ),
+            ),
+          );
+        }
+        for (const [name, d] of Object.entries(r.devices)) {
+          if (!d.mount) continue;
+          const stored = sources.filter(([, s]) => s.device === name);
+          const part = el(
+            'div',
+            'part',
+            el('h3', '', `Drive ${name}`),
+            el('div', 'soft', `${d.mount}, ${d.connected ? 'connected' : 'not connected'}`),
+          );
+          map.push(part);
+          if (!stored.length) continue;
+          part.append(
+            table(
+              ['Folder', 'Size', 'Content', 'Used by'],
+              stored.map(([source, s]) => [
+                [source, s.path, name, s.used_by],
+                s.path.startsWith(`${d.mount}/`) ? s.path.slice(d.mount.length + 1) : s.path,
+                size(s.bytes),
+                `Source ${source}`,
+                s.used_by.join(', '),
+              ]),
+            ),
+          );
+        }
+        map.push(
+          el(
+            'div',
+            'part',
+            el('h3', '', 'Check it by hand'),
+            el('div', 'soft', 'Run these on the host (ssh pve). They only read, nothing changes.'),
+            table(
+              ['Question', 'Command'],
+              r.checks.map((c) => [[c.question, c.command], c.question, el('code', '', c.command)]),
+            ),
+          ),
+        );
+        $('map').replaceChildren(...map);
+
+        $('containers').replaceChildren(
+          el('h2', '', 'Containers'),
+          table(
+            ['Name', 'Container', 'Service', 'Export'],
+            r.containers.map((c) => {
+              const state = services?.[c.name];
+              const kept = c.export ? day(c.export) : c.stateless;
+              return [
+                [c.name, String(c.id)],
+                el('b', '', c.name),
+                `${c.id}, ${c.running ? 'running' : 'stopped'}`,
+                state
+                  ? el('span', `state ${slug(state)}`, state)
+                  : services
+                    ? 'not monitored'
+                    : 'unknown',
+                kept || el('span', 'state is-at-risk', '✗ none'),
+              ];
+            }),
+          ),
+          el(
+            'p',
+            'soft',
+            services
+              ? 'Service status from Uptime Kuma.'
+              : kuma
+                ? 'Uptime Kuma doesn’t answer, or its status page doesn’t exist.'
+                : 'To see here whether each service answers, add a status page in Uptime Kuma and enter it as KUMA_PAGE in /etc/backup-overview-web.env.',
+          ),
+        );
+        $('message').hidden = true;
+        $('main').hidden = false;
+        search();
+      }
+
+      function search() {
+        const words = $('search').value.toLowerCase().split(/\s+/).filter(Boolean);
+        let found = 0;
+        $('map').classList.toggle('filtered', words.length > 0);
+        for (const node of document.querySelectorAll('[data-find]')) {
+          node.hidden = !words.every((word) => node.dataset.find.includes(word));
+          if (!node.hidden) found += 1;
+        }
+        // a search hides sections and tables without a match; an empty warning list is always hidden
+        for (const part of document.querySelectorAll('#main section, .part')) {
+          const rows = [...part.querySelectorAll('[data-find]')];
+          part.hidden =
+            rows.every((row) => row.hidden) && (words.length > 0 || part.id === 'warnings');
+        }
+        $('nothing').hidden = found > 0;
+      }
+
+      function message(...children) {
+        $('main').hidden = true;
+        $('message').hidden = false;
+        $('message').replaceChildren(...children);
+      }
+
+      const post = (path, data = {}) =>
+        fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+        });
+
+      async function load() {
+        try {
+          let expired = false;
+          const token = location.hash.slice(1);
+          if (token) {
+            history.replaceState(null, '', '/'); // keep the link out of the history
+            expired = !(await post('/api/login', { token })).ok;
+          }
+          const response = await fetch('/api/report');
+          if (response.ok) return show(await response.json());
+          if (response.status === 503)
+            return message(el('h1', '', 'No report yet'), el('p', '', 'The collector hasn’t run.'));
+          if (response.status !== 401) throw new Error(`the server answered ${response.status}`);
+          message(
+            el('h1', '', expired ? 'This link no longer works' : 'Sign in with your SSH key'),
+            el(
+              'p',
+              '',
+              expired
+                ? 'Links work once, for 60 seconds. Get a new one in a terminal:'
+                : 'Run this in a terminal:',
+            ),
+            el('p', '', el('code', '', 'open "$(ssh pve backup-overview login)"')),
+            el('p', 'soft', 'For a phone, scan the code from: ssh pve backup-overview login --qr'),
+          );
+        } catch (error) {
+          message(el('h1', '', 'The overview can’t be loaded'), el('p', '', error.message));
+        }
+      }
+
+      $('search').addEventListener('input', search);
+      $('logout').addEventListener('click', async () => {
+        await post('/api/logout');
+        load();
+      });
+      window.addEventListener('hashchange', load);
+      setInterval(() => $('main').hidden || document.hidden || load(), 5 * 60 * 1000);
+      load();
+    </script>
+  </body>
+</html>

@@ -22,7 +22,7 @@ if pct status "$container_id" &>/dev/null; then
 else
   "$script_dir/../../scripts/phase3-services/create-lxc.sh" "$container_id" wall-dashboard 1 512 4
 fi
-pct status "$container_id" | grep -q running || pct start "$container_id"
+grep -q running < <(pct status "$container_id") || pct start "$container_id"
 dns_ok(){ pct exec "$container_id" -- getent hosts deb.debian.org >/dev/null; }
 for _ in $(seq 30); do dns_ok && break; sleep 1; done
 dns_ok || die "CT $container_id can't resolve deb.debian.org — check its network/DNS"
@@ -39,8 +39,8 @@ node_ok(){
 if ! node_ok; then
   log "installing Node 24 (NodeSource)"
   curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key -o "$work/nodesource.asc"
-  gpg --homedir "$work" --show-keys --with-colons "$work/nodesource.asc" 2>/dev/null |
-    grep -q "^fpr:*$nodesource_key:" || die "NodeSource key doesn't match $nodesource_key"
+  grep -q "^fpr:*$nodesource_key:" < <(gpg --homedir "$work" --show-keys --with-colons "$work/nodesource.asc" 2>/dev/null) ||
+    die "NodeSource key doesn't match $nodesource_key"
   pct exec "$container_id" -- install -d /etc/apt/keyrings
   pct push "$container_id" "$work/nodesource.asc" /etc/apt/keyrings/nodesource.asc
   pct exec "$container_id" -- sh -c '

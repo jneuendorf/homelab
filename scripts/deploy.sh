@@ -3,7 +3,8 @@
 # (run-phase.sh, projects/<name>/install*.sh). Run from your workstation. Re-runnable.
 # Name projects to deploy only those — the others stay as they are on the host. Without names,
 # projects/ is mirrored completely, which also removes projects from the host that are gone here.
-# Asks first if anything it would copy is uncommitted or untracked; without a terminal it stops.
+# Asks first if anything it would copy is uncommitted or untracked, and before deleting files that
+# only the host has; without a terminal it stops instead. Self-check: python3 scripts/test_deploy.py
 # usage: [DEST=/opt/homelab] deploy.sh [user@host] [project...]
 #   deploy.sh root@192.168.1.10 jellyfin spotify-bridge
 set -euo pipefail
@@ -22,31 +23,47 @@ for project in "$@"; do
 done
 [ $# -gt 0 ] || paths+=(projects)
 
+confirm(){ # only a person at a terminal can answer, a piped "y" can't
+  local answer=
+  [ -t 0 ] || { echo "nothing deployed — this needs your OK, run it in a terminal" >&2; exit 1; }
+  read -r -p "$1 [y/N] " answer || true
+  [[ "$answer" = [yY] ]] || { echo "nothing deployed" >&2; exit 1; }
+}
+
 # only what's about to be copied counts; gitignored files (.env, *.local.ts) are copied but not listed
-dirty="$(git status --short -- "${paths[@]}")"
+dirty="$(git status --short --untracked-files=normal -- "${paths[@]}")"
 if [ -n "$dirty" ]; then
   printf '\033[1;33m[!]\033[0m not committed, but would be deployed:\n%s\n' "$dirty" >&2
-  answer=
-  read -r -p "deploy anyway? [y/N] " answer || true
-  [[ "$answer" = [yY] ]] || { echo "nothing deployed" >&2; exit 1; }
+  confirm "deploy anyway?"
 fi
 
 # One rsync per folder, folder/ → folder/, so --delete can't reach anything else on the host.
 # (Not rsync -R with several paths: macOS's openrsync then deletes the siblings too.)
 sync(){ # <folder> [rsync options]
-  local folder="$1"; shift
-  log "syncing $folder/ → $HOST:$DEST/$folder/"
-  rsync -a --delete --exclude='*.test.js' --exclude=node_modules "$@" "$folder/" "$HOST:$DEST/$folder/"
+  local folder="$1" keep=(); shift
+  case "$folder" in
+    projects) keep=(--exclude='/*/dist' --exclude='/*/data') ;;
+    projects/*) keep=(--exclude=/dist --exclude=/data) ;;
+  esac
+  rsync -a --delete --exclude='*.test.js' --exclude=node_modules ${keep[@]+"${keep[@]}"} "$@" \
+    "$folder/" "$HOST:$DEST/$folder/"
 }
+# shellcheck disable=SC2029 # $DEST is ours, so it has to be filled in here
 ssh "$HOST" "mkdir -p '$DEST/projects'"
-# scripts/ + config/ always go along: the projects' installers call scripts/phase3-services/
-sync scripts
-sync config
-if [ $# -eq 0 ]; then
-  sync projects --exclude='/*/dist' --exclude='/*/data'
-else
-  for project in "$@"; do sync "projects/$project" --exclude=/dist --exclude=/data; done
+# files that only the host has: removed from the repo, or never in it and then gone for good
+deletions="$(for path in "${paths[@]}"; do
+  sync "$path" --dry-run --itemize-changes | sed -n "s|^\*deleting *|  $path/|p" || exit 1
+done)"
+if [ -n "$deletions" ]; then
+  printf '\033[1;33m[!]\033[0m not here, would be deleted on %s:\n%s\n' "$HOST" "$deletions" >&2
+  confirm "delete them?"
 fi
+# scripts/ + config/ always go along: the projects' installers call scripts/phase3-services/
+for path in "${paths[@]}"; do
+  log "syncing $path/ → $HOST:$DEST/$path/"
+  sync "$path"
+done
+# shellcheck disable=SC2029
 ssh "$HOST" "chmod +x '$DEST'/scripts/*.sh '$DEST'/scripts/*/*.sh '$DEST'/projects/*/*.sh 2>/dev/null || true"
 log "done — on the host, run what you need:"
 printf '      %s\n' "$DEST/scripts/run-phase.sh <1|2|3|all>"

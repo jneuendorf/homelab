@@ -58,10 +58,25 @@ first):
 
 ```bash
 # (host) — use the CTID from above
-pct set <CTID> -mp0 /rpool/bulk,mp=/rpool/bulk,ro=1          # the NVMe mirror (photos, docs)
+pct set <CTID> -mp0 /rpool/bulk,mp=/rpool/bulk,ro=1          # the NVMe mirror
 pct set <CTID> -mp1 /mnt/ssd-onsite,mp=/mnt/ssd-onsite,ro=1  # on-site SSD's media
 pct set <CTID> -mp2 /mnt/ssd-offsite,mp=/mnt/ssd-offsite     # off-site repo (read-write)
+# every dataset below rpool/bulk needs its own mount point — see the note
+pct set <CTID> -mp3 /rpool/bulk/docs,mp=/rpool/bulk/docs,ro=1
+pct set <CTID> -mp4 /rpool/bulk/photos,mp=/rpool/bulk/photos,ro=1
 ```
+
+> **Bind mounts don't include child datasets.** `rpool/bulk/docs` is a file system of its own, mounted
+> inside `/rpool/bulk`. With only `mp0`, the container sees `docs` as an **empty folder** — and
+> Backrest reports success, because an empty folder backs up fine. List your datasets with
+> `zfs list -r rpool/bulk`, and add a mount point whenever you create another one. Then compare; both
+> must print the same number:
+>
+> ```bash
+> # (host)
+> find /rpool/bulk -type f | wc -l
+> pct exec <CTID> -- find /rpool/bulk -type f | wc -l
+> ```
 
 > **The UID shift — only the write target needs a fix.** In an unprivileged LXC, container root is
 > host uid 100000. The read-only sources are fine as-is (`/rpool/bulk` is world-readable; exFAT has
@@ -82,7 +97,7 @@ pct set <CTID> -mp2 /mnt/ssd-offsite,mp=/mnt/ssd-offsite     # off-site repo (re
   manager (must match the `restic init`). Backrest opens the existing repo and imports your
   snapshots — seeing them listed confirms path + password are right.
 - **Add a plan** (`bulk-offsite`) — Paths = `/rpool/bulk` **and** `/mnt/ssd-onsite`; Excludes
-  `**/._*`, `**/.DS_Store`, `**/.Trashes` (macOS sidecars — harmless noise, and the durable fix
+  `**/._*`, `**/.DS_Store`, `**/.Trashes` (each as its own entry, not comma-separated; macOS sidecars — harmless noise, and the durable fix
   since macOS keeps recreating them on exFAT); a retention policy (e.g. keep-daily 7 / weekly 4 /
   monthly 6). **Schedule:** because the off-site drive rotates out, a daily cron would fail every
   day it's away — leave the schedule **disabled and click Backup when you dock it**. (An everyday
@@ -98,10 +113,12 @@ Do the same green-light as the manual path, all in the UI:
 1. **Run it** — open the `bulk-offsite` plan → **Backup now**. The op should finish green; red means
    the drive isn't docked or a path is missing.
 2. **Confirm the snapshot** — the finished op shows files/bytes added; the snapshot appears with a
-   timestamp and size.
-3. **Test-restore a small folder** — click the snapshot → file browser → drill into a _small_ folder
-   → **Restore** to a scratch path like `/tmp/restore-test`.
-4. **Eyeball the files** on the host: `pct exec <CTID> -- ls -la /tmp/restore-test/…`, then clean up.
+   timestamp and size. The size should roughly match the sum of your sources: green only means that
+   nothing failed, not that everything is in it.
+3. **Test-restore a small folder from every dataset** — click the snapshot → file browser → drill into
+   a _small_ folder → **Restore** to a scratch path like `/var/tmp/restore-test`. (`/tmp` can be a
+   RAM disk, where a larger restore runs the container out of memory.)
+4. **Eyeball the files** on the host: `pct exec <CTID> -- ls -la /var/tmp/restore-test/…`, then clean up.
 
 > A backup you haven't restored from isn't a backup yet — this restore is the step that proves it.
 
