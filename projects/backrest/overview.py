@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Backup overview: where data lives, what is safe (3-2-1), and what is missing where. See PLAN.md.
+"""Backup overview: where data lives, what is safe (3-2-1), and what is missing where.
+Guide: src/content/docs/en/projects/backup-overview.mdx
 
 Runs as root on the Proxmox host. Never changes data, backups or containers; `scan`, `import` and `mark`
 only write to the state folder.
@@ -266,7 +267,7 @@ def filesystem_of(mounts, path):
 
 def mount_problems(binds, host, inside):
     """Folders where a container sees another file system than the host does: datasets nested in a
-    bind mount (PROBLEM.md), or a drive connected after the container started."""
+    bind mount, which Proxmox leaves out, or a drive connected after the container started."""
     problems = []
     for source, target in binds:
         nested = [m for _, m in host if within(m, source) and m != source]

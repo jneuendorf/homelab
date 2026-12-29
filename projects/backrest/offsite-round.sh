@@ -291,13 +291,14 @@ attach(){
   if mounted && [ "$(mount_mode)" = rw ] && [ "$(ct_status)" = running ] && [ "$(ct_sees)" = ext4 ]; then
     log "the container already sees the drive"
   else hand_over; fi
-  # Always, also when continuing. The problem from PROBLEM.md: folders that are empty in the container
+  # Always, also when continuing. Folders can be empty in the container
   # although the host has files there
   local problems; problems="$(backup-overview report --json | python3 -c '
 import json, sys
 for c in json.load(sys.stdin)["containers"]:
     if c["id"] == int(sys.argv[1]): print("\n".join(c["problems"]))' "$CONTAINER")"
-  [ -z "$problems" ] || die "the container doesn't see the same files as the host" "no differences" "$problems" "see PROBLEM.md"
+  [ -z "$problems" ] || die "the container doesn't see the same files as the host" "no differences" "$problems" \
+    "bind mounts leave out nested datasets. Add one for each: pct set $CONTAINER --mpN <folder>,mp=<folder>,ro=1"
   log "the container sees the drive and all folders"
 }
 hand_over(){
@@ -337,7 +338,7 @@ prove(){
   save_list
   backup-overview report --json > "$work/report"
   # one unchanged random file per source; complains about sources that are missing in the backup
-  python3 - "$work/list" "$work/report" "$DESTINATION" > "$work/samples" <<'PY' || die "the backup is incomplete" "" "see above" "keep all originals, see PROBLEM.md"
+  python3 - "$work/list" "$work/report" "$DESTINATION" > "$work/samples" <<'PY' || die "the backup is incomplete" "" "see above" "keep all originals. Compare the plan's paths and excludes in Backrest with the sources above, then back up again"
 import json, os, random, sys
 
 files, failed = [], False

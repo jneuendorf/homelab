@@ -88,7 +88,7 @@ assert state(onsite, away, errors=["x: Permission denied"]) == "at risk"
 few = dict(list(FILES.items())[:10])
 assert state(onsite, away, files=few, backups=[{"files": FILES}]) == "at risk"
 
-# --- the bug from PROBLEM.md: datasets nested in a bind mount, and a drive mounted too late
+# --- empty folders in a container: datasets nested in a bind mount, and a drive mounted too late
 host = [
     ("root", "/"),
     ("bulk", "/rpool/bulk"),

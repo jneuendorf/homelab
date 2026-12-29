@@ -1,0 +1,137 @@
+---
+title: Backup Overview
+description: One page that shows where your data lives, what is safe by the 3-2-1 rule, and what is missing in which backup, plus a guided round for the off-site drive.
+order: 20
+---
+
+import CodeSnippet from '../../../../components/CodeSnippet.astro';
+
+# Backup Overview
+
+**Where does my data live, what is safe, and what is missing where?** Backup tools show whether a _job_
+succeeded. That isn't enough: a job also succeeds if it backs up an empty folder. This compares the
+**source** with **what is really in each backup**.
+
+It complements Backrest (runs the backups), ZFS (mirror and snapshots) and Uptime Kuma (alarms), and
+replaces none of them. It lives in `projects/backrest/` and uses only Python's standard library.
+
+> **Prerequisites:** a restic repository managed by Backrest
+> ([Backup Automation](/en/05-backup-automation-backrest)) and SSH access to the host. The examples call
+> the host `pve`.
+
+## What "safe" means
+
+| Term            | Meaning                                                                             |
+| --------------- | ----------------------------------------------------------------------------------- |
+| **Device**      | Something that can fail as a whole: the host's pool, the on-site SSD                |
+| **Source**      | A folder whose files originate on that device. All data has exactly one source      |
+| **Destination** | Where copies go, for example a restic repository on a drive                         |
+| **Strategy**    | Which destinations a source is copied to, how often, and whether less is acceptable |
+
+A folder is as safe as its least safe file. The source counts as one copy, and so does every backup that
+contains the current files and whose last repository check isn't too old. A ZFS mirror and its snapshots are
+**one** copy, because they are lost together.
+
+| State        | Meaning                                                                      |
+| ------------ | ---------------------------------------------------------------------------- |
+| **Safe**     | 3 copies, on at least 2 devices, 1 of them off-site                          |
+| **Behind**   | Enough copies, but files were added or changed since                         |
+| **At risk**  | Too few copies, or a backup is overdue                                       |
+| **Accepted** | Deliberately fewer copies, for the reason given in `accept`                  |
+| **Unknown**  | Something couldn't be checked, or was checked too long ago. Never means safe |
+
+An off-site drive counts as off-site only while it is away. Software can't know that, so you confirm it.
+
+## Set it up
+
+1. **Describe your data.** Copy `overview.example.toml` to `/etc/backup-overview.toml` on the host and adapt
+   it. The real file stays out of git. Folders and datasets that you forget are reported as unassigned.
+2. **Install,** which is safe to repeat and also how you update:
+
+```bash
+# (workstation)
+scripts/deploy.sh pve backrest
+ssh pve /opt/homelab/projects/backrest/install.sh
+```
+
+<CodeSnippet file="projects/backrest/overview.example.toml" />
+
+The host gets the command `backup-overview`, an hourly report and a nightly scan of the sources marked
+`slow`. The container `status` gets the web page (port 8080) and Uptime Kuma (port 3001). It has no mounts,
+and the host opens no port: it hands each report to the container.
+
+## Use it
+
+| Command on the host                              | Purpose                                                 |
+| ------------------------------------------------ | ------------------------------------------------------- |
+| `backup-overview`                                | The report in the terminal                              |
+| `backup-overview login` (`--qr` for a phone)     | A sign-in link that works once, for 60 seconds          |
+| `backup-overview logout --all`                   | Ends every session                                      |
+| `backup-overview scan [<source>]`                | Lists the slow sources again                            |
+| `backup-overview mark <destination> away`/`home` | The drive has left the house, or is back                |
+| `backup-overview mark <destination> checked`     | The repository has passed a check                       |
+| `backup-overview import <destination>`           | Reads `restic ls --json latest`: what a backup contains |
+| `backup-overview publish`                        | Updates the web page now                                |
+
+Signing in needs no account. Whoever may use SSH on the host may see the page:
+
+```bash
+# (workstation)
+open "$(ssh pve backup-overview login)"
+```
+
+The page only shows data. Actions would need HTTPS first, because over plain HTTP others in the network could
+read the session cookie.
+
+## Off-site round
+
+Connect the off-site drive, run this in a terminal and answer its questions:
+
+```bash
+# (workstation)
+ssh -t pve /opt/homelab/projects/backrest/offsite-round.sh
+```
+
+1. **Check without writing:** the drive's health, its file system, 10 % of the stored data, and read errors.
+2. **Back up:** it compares the space needed with the space available, then you click "Backup Now" in Backrest.
+3. **Prove it:** every source must be in the backup. One random file from each is restored and compared.
+4. **Release the drive:** wait for "SAFE TO UNPLUG".
+
+It stops with an explanation as soon as something is wrong. You can interrupt it and run it again: it
+continues where it was. To give up, run it with `unplug`. For a long backup, start it inside `tmux`, so that it
+survives a lost connection.
+
+**Never just pull the plug.** The backup container keeps running and sees the drive come and go, but the drive
+has to be unmounted first. Once it has left the house:
+
+```bash
+# (host)
+backup-overview mark offsite-repo away && backup-overview publish
+```
+
+## Alarms with Uptime Kuma
+
+Do this once, by hand, on port 3001:
+
+1. **Create the admin account right after installing.** Until then, anyone in your network could.
+2. Add a notification and send a test. Email is the least effort, but can't report that the host or the
+   internet connection is down.
+3. Add a push monitor `collector` with an interval of 7200 seconds, and turn the notification on **in the
+   monitor itself**.
+4. In the container, enter the token from its push URL in `/etc/backup-overview-web.env` as
+   `KUMA_PUSH="collector=<token>"`, and restart `backup-overview-web`. `backup-overview publish` must turn the
+   monitor green.
+
+If the reports stop, so do the pushes, and Kuma sends the alarm. Two additions are optional:
+
+- **An alarm per source:** a push monitor each, added to `KUMA_PUSH` as `<source>=<token>`. "At risk" and
+  "unknown" count as down.
+- **Service checks in the overview:** a monitor per service, **named like its container**, on a public status
+  page whose slug you enter as `KUMA_PAGE`. Everyone in your network can see that page.
+
+## Limits
+
+- Only path, size and modification time are compared. Silent corruption is a job for ZFS scrubs and
+  repository checks.
+- The space needed is a worst case: restic stores identical content only once and compresses it.
+- Files that Backrest skips on purpose, such as marked cache folders, don't count as missing.

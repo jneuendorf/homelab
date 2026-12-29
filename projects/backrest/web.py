@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Web page of the backup overview. Runs in the "status" container and only shows what the host sends:
-no action, no file system access and no password to guess. See PLAN.md.
+no action, no file system access and no password to guess. Actions need HTTPS first: over plain HTTP, others in
+the network could read the session cookie.
 
     web.py serve                 the page (OVERVIEW_PORT, default 8080)
     web.py login [--qr]          print a link that signs one browser in: works once, for 60 seconds

@@ -1,4 +1,4 @@
-# Backup overview: what should be backed up where. See PLAN.md.
+# Backup overview: what should be backed up where. Guide: src/content/docs/en/projects/backup-overview.mdx
 # Copy to /etc/backup-overview.toml on the Proxmox host and adapt; the real one stays out of git.
 
 backrest_container = 100
