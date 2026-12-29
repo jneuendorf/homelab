@@ -494,22 +494,7 @@ class State:
 # --- report -------------------------------------------------------------------------------------
 
 
-def collect(cfg, state, now):
-    host_mounts = read_mounts("/proc/mounts")
-    warnings = []
-    containers = read_containers(host_mounts)
-    datasets = read_datasets()
-    try:
-        plans = (
-            read_backrest_plans(cfg["backrest_container"]) if "backrest_container" in cfg else None
-        )
-    except (OSError, ValueError, KeyError) as err:
-        plans = None
-        warnings.append(f"Backrest's plans can't be read: {err}")
-
-    connected = {
-        n: "mount" not in d or os.path.ismount(d["mount"]) for n, d in cfg["device"].items()
-    }
+def collect_destinations(cfg, state, now, connected):
     destinations = {}
     for name, d in cfg["destination"].items():
         marks, device = state.marks(name), cfg["device"][d["device"]]
@@ -534,7 +519,11 @@ def collect(cfg, state, now):
             "unlisted": [],
             "backup": backup,
         }
+    return destinations
 
+
+def collect_sources(cfg, state, now, connected, destinations, plans, warnings):
+    """Compares every source with its backups. Adds up in `destinations` what is still to be copied."""
     sources = {}
     for name, s in cfg["source"].items():
         path, strategy = s["path"].rstrip("/"), cfg["strategy"][s["strategy"]]
@@ -605,20 +594,12 @@ def collect(cfg, state, now):
             m["target_safe"] = any(
                 o["state"] == "safe" and within(m["to"], o["path"]) for o in sources.values()
             )
-    for d in destinations.values():
-        del d["backup"]
-        d["space"] = space(d["needed"], d["free"], d["size"])
-        if d["unlisted"] and d["space"] != "may not fit":
-            d["space"] = "unknown"
+    return sources
 
-    ignored = list(cfg.get("ignore", {}))
-    claimed = [s["path"] for s in sources.values()] + ignored
-    if "exports" in cfg:
-        claimed.append(cfg["exports"])
-    roots = [r for n, d in cfg["device"].items() if connected[n] for r in d.get("roots", [])]
+
+def describe_datasets(cfg, datasets, containers, sources, roots, warnings):
+    """Adds who uses a dataset and what for, and warns if nobody knows."""
     disks = {ct["disk"]: ct["name"] for ct in containers}
-    for s in sources.values():
-        s["used_by"] = [c["name"] for c in containers if uses(c["binds"], s["path"])]
     for d in datasets:
         d["seen_by"] = [
             {"container": c["name"], "path": b, "at": at, "read_only": at in c["read_only"]}
@@ -635,6 +616,40 @@ def collect(cfg, state, now):
             and d["refer"] > 1_000_000
         ):
             warnings.append(f"dataset {d['name']}: no source, container or purpose")
+
+
+def collect(cfg, state, now):
+    host_mounts = read_mounts("/proc/mounts")
+    warnings = []
+    containers = read_containers(host_mounts)
+    datasets = read_datasets()
+    try:
+        plans = (
+            read_backrest_plans(cfg["backrest_container"]) if "backrest_container" in cfg else None
+        )
+    except (OSError, ValueError, KeyError) as err:
+        plans = None
+        warnings.append(f"Backrest's plans can't be read: {err}")
+
+    connected = {
+        n: "mount" not in d or os.path.ismount(d["mount"]) for n, d in cfg["device"].items()
+    }
+    destinations = collect_destinations(cfg, state, now, connected)
+    sources = collect_sources(cfg, state, now, connected, destinations, plans, warnings)
+    for d in destinations.values():
+        del d["backup"]
+        d["space"] = space(d["needed"], d["free"], d["size"])
+        if d["unlisted"] and d["space"] != "may not fit":
+            d["space"] = "unknown"
+
+    ignored = list(cfg.get("ignore", {}))
+    claimed = [s["path"] for s in sources.values()] + ignored
+    if "exports" in cfg:
+        claimed.append(cfg["exports"])
+    roots = [r for n, d in cfg["device"].items() if connected[n] for r in d.get("roots", [])]
+    for s in sources.values():
+        s["used_by"] = [c["name"] for c in containers if uses(c["binds"], s["path"])]
+    describe_datasets(cfg, datasets, containers, sources, roots, warnings)
     for ct in containers:
         exports = (
             sorted(Path(cfg["exports"]).glob(f"{ct['name']}-*.tar.zst")) if "exports" in cfg else []
