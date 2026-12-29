@@ -69,13 +69,19 @@ build.ts               per-app `npm run build` (if any) → esbuild shell bundle
 
 ## Heizung (tado X)
 
-- **tado's schedule counts, the text is ours.** `data/heating.json` keeps the last 10 versions of the
-  text; opening the app compares its _values_ with tado and patches only lines that differ, so names,
-  comments and layout survive. Changes made in tado's app show up at the next opening (no timer).
+- **Several plans, one active.** Each plan (Normal, Urlaub …) is a text with its last 10 versions in
+  `data/heating.json`; the active one is what tado should have. Editing another plan sends nothing;
+  activating one sends the days that differ, after a preview. No automatic switching by date.
+- **Changes made in tado's app belong to no plan** until a parent decides: opening the app compares
+  tado with the active plan and lists the days that differ (no timer). Each can go into any number of
+  plans or be discarded; unless the active plan is one of them, tado gets the plan's day back. A day
+  is taken over whole, as tado has it. Undecided days stay in tado and block switching plans.
+  Rooms added, renamed or removed in tado are followed in all plans.
 - **Own reader** (`apps/heating/text.ts`) instead of an INI package: `ini` accepts typos silently
   and drops comments. Comparing, checking and the preview run in the browser with the same code.
-- **Saving** re-reads tado, refuses if anything changed since the preview, sends only changed days
-  (one request each) and reads them back.
+- **Saving the active plan** re-reads tado, refuses if anything changed since the preview, sends only
+  edited days (one request each) and reads them back. The plan is stored first: if sending stops
+  halfway, the rest is listed as differing and can be sent again.
 - **Login:** tap "Verbinden" in the app and approve it on tado's page. The refresh token works once
   and changes with every use, so the server needs its own login: never copy one between machines.
   Unused for 30 days it expires; then connect again.
