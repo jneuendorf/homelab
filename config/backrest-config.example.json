@@ -1,0 +1,48 @@
+{
+  "repos": [
+    {
+      "id": "ssd-offsite",
+      "uri": "/mnt/ssd-offsite/restic",
+      "password": "<RESTIC_PASSWORD>",
+      "prunePolicy": {
+        "schedule": { "maxFrequencyDays": 30, "clock": "CLOCK_LAST_RUN_TIME" },
+        "maxUnusedPercent": 10
+      },
+      "checkPolicy": {
+        "schedule": { "maxFrequencyDays": 30, "clock": "CLOCK_LAST_RUN_TIME" },
+        "readDataSubsetPercent": 8
+      },
+      "hooks": [
+        {
+          "conditions": [
+            "CONDITION_PRUNE_START",
+            "CONDITION_PRUNE_ERROR",
+            "CONDITION_CHECK_START",
+            "CONDITION_CHECK_ERROR"
+          ],
+          "onError": "ON_ERROR_CANCEL",
+          "actionCommand": { "command": "grep -q \" /mnt/ssd-offsite ext4 \" /proc/mounts" }
+        },
+        {
+          "conditions": ["CONDITION_ANY_ERROR"],
+          "actionShoutrrr": {
+            "shoutrrrUrl": "<URL from backrest-shoutrrr-smtp.example>",
+            "template": "{{ .Summary }}"
+          }
+        }
+      ]
+    }
+  ],
+  "plans": [
+    {
+      "id": "bulk-offsite",
+      "repo": "ssd-offsite",
+      "paths": ["/mnt/ssd-onsite", "/rpool/bulk"],
+      "excludes": ["**/.DS_Store", "**/.Trashes", "**/.Spotlight-V100", "**/._*"],
+      "schedule": { "disabled": true, "clock": "CLOCK_LOCAL" },
+      "retention": {
+        "policyTimeBucketed": { "daily": 7, "weekly": 4, "monthly": 6, "keepLastN": 3 }
+      }
+    }
+  ]
+}

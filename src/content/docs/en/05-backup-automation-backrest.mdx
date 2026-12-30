@@ -97,7 +97,7 @@ pct set <CTID> -mp4 /rpool/bulk/photos,mp=/rpool/bulk/photos,ro=1
   manager (must match the `restic init`). Backrest opens the existing repo and imports your
   snapshots — seeing them listed confirms path + password are right.
 - **Add a plan** (`bulk-offsite`) — Paths = `/rpool/bulk` **and** `/mnt/ssd-onsite`; Excludes
-  `**/._*`, `**/.DS_Store`, `**/.Trashes` (each as its own entry, not comma-separated; macOS sidecars — harmless noise, and the durable fix
+  `**/._*`, `**/.DS_Store`, `**/.Trashes`, `**/.Spotlight-V100` (each as its own entry, not comma-separated; macOS sidecars — harmless noise, and the durable fix
   since macOS keeps recreating them on exFAT); a retention policy (e.g. keep-daily 7 / weekly 4 /
   monthly 6). **Schedule:** because the off-site drive rotates out, a daily cron would fail every
   day it's away — leave the schedule **disabled and click Backup when you dock it**. (An everyday
@@ -145,21 +145,16 @@ Two things worth knowing for any mailbox provider:
 
 ### Skip prune and check while the drive is away
 
-Otherwise both send an email every month. Add this **as the first entry** of the repo's `hooks` in
-`config.json`:
+Otherwise both send an email every month. The first entry in the repo's `hooks` prevents that:
 
-```json
-{
-  "conditions": [
-    "CONDITION_PRUNE_START",
-    "CONDITION_PRUNE_ERROR",
-    "CONDITION_CHECK_START",
-    "CONDITION_CHECK_ERROR"
-  ],
-  "onError": "ON_ERROR_CANCEL",
-  "actionCommand": { "command": "grep -q ' /mnt/ssd-offsite ext4 ' /proc/mounts" }
-}
-```
+<CodeSnippet
+  file="config/backrest-config.example.json"
+  lang="json"
+  title="backrest-config.example.json — the relevant parts of config.json"
+/>
+
+This is an excerpt to compare yours with. Never replace your whole `config.json` with it: that file also holds your
+users and the repository's ID.
 
 - **Why the two `_ERROR` conditions, and why first:** Backrest before 1.15 reports a cancelled prune or check as
   an error, too. The hook then fails a second time, which skips the hooks after it, including the email. The web
