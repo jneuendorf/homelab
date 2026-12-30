@@ -38,7 +38,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/Proxmo
 
 <CodeSnippet file="scripts/phase3-services/create-lxc.sh" title="create-lxc.sh" />
 
-`create-lxc.sh 110 backup` (unprivileged Debian, 1 core / 512 MB / 8 G).
+`create-lxc.sh 110 backup 1 2048` (unprivileged Debian, 1 core / 2 GB / 8 G).
 
 ```bash
 # then inside it (pct enter 110):
@@ -47,6 +47,10 @@ curl -fsSL -o backrest.tar.gz \
   https://github.com/garethgeorge/backrest/releases/latest/download/backrest_Linux_x86_64.tar.gz
 tar xzf backrest.tar.gz && ./install.sh
 ```
+
+> Give the container **2 GB of memory**, with either option. A repository check keeps its temporary
+> files in `/tmp`, which is in memory. With 512 MB, the check got stuck and the web page stopped
+> answering. To change it while the container is running: `pct set <CTID> --memory 2048` on the host.
 
 > Set a **UI password** on first load, and don't expose port `9898` to the internet — it's behind
 > the LAN, and later a reverse proxy. Note the **CTID** the installer assigns; you need it next.
@@ -97,14 +101,15 @@ pct set <CTID> -mp4 /rpool/bulk/photos,mp=/rpool/bulk/photos,ro=1
   manager (must match the `restic init`). Backrest opens the existing repo and imports your
   snapshots — seeing them listed confirms path + password are right.
 - **Add a plan** (`bulk-offsite`) — Paths = `/rpool/bulk` **and** `/mnt/ssd-onsite`; Excludes
-  `**/._*`, `**/.DS_Store`, `**/.Trashes` (each as its own entry, not comma-separated; macOS sidecars — harmless noise, and the durable fix
+  `**/._*`, `**/.DS_Store`, `**/.Trashes`, `**/.Spotlight-V100` (each as its own entry, not comma-separated; macOS sidecars — harmless noise, and the durable fix
   since macOS keeps recreating them on exFAT); a retention policy (e.g. keep-daily 7 / weekly 4 /
   monthly 6). **Schedule:** because the off-site drive rotates out, a daily cron would fail every
   day it's away — leave the schedule **disabled and click Backup when you dock it**. (An everyday
   _auto_ schedule belongs to an always-plugged on-site repo.)
 - **Prune + integrity check live on the _repo_, not the plan.** Edit the `ssd-offsite` repo → a
   Prune policy (~monthly) + a Check policy running `restic check` with **read-data 5–10%** to catch
-  silent bit-rot in the repo. These run whenever the drive is reachable.
+  silent bit-rot in the repo. While the drive is away they fail, unless you
+  [skip them](#skip-prune-and-check-while-the-drive-is-away).
 
 ## Verify — once, before trusting the schedule
 
@@ -141,6 +146,28 @@ Two things worth knowing for any mailbox provider:
 - **Percent-encode the password** in the URL (a stray `#`, `?`, or `/` corrupts the parse and shows
   as a bogus `535`). To isolate auth from Backrest, test SMTP directly with `swaks` from inside the
   CT — you want `235 authentication succeeded`.
+
+### Skip prune and check while the drive is away
+
+Otherwise both send an email every month. The first entry in the repo's `hooks` prevents that:
+
+<CodeSnippet
+  file="config/backrest-config.example.json"
+  lang="json"
+  title="backrest-config.example.json — the relevant parts of config.json"
+/>
+
+This is an excerpt to compare yours with. Never replace your whole `config.json` with it: that file also holds your
+users and the repository's ID.
+
+- **Why the two `_ERROR` conditions, and why first:** Backrest before 1.15 reports a cancelled prune or check as
+  an error, too. The hook then fails a second time, which skips the hooks after it, including the email. The web
+  page can only append hooks, so stop Backrest, back up the file and edit it by hand.
+- **Why the file system type:** the mount point also exists without the drive, as a folder of the host. Adapt
+  `ext4` to your drive.
+- Failed backups still send an email, and so do a prune or check that fails while the drive is mounted.
+- A skipped run counts as done, so the next one is due a month later. Click **Prune Now** while the drive is
+  connected.
 
 > **Next level:** email only catches _"a run failed."_ A command-hook **dead-man's-switch** (a
 > success-ping to an uptime monitor) also catches _"a run never happened"_ — worth adding once you
