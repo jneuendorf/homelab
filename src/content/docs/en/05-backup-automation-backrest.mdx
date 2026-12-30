@@ -38,7 +38,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/community-scripts/Proxmo
 
 <CodeSnippet file="scripts/phase3-services/create-lxc.sh" title="create-lxc.sh" />
 
-`create-lxc.sh 110 backup` (unprivileged Debian, 1 core / 512 MB / 8 G).
+`create-lxc.sh 110 backup 1 2048` (unprivileged Debian, 1 core / 2 GB / 8 G).
 
 ```bash
 # then inside it (pct enter 110):
@@ -47,6 +47,10 @@ curl -fsSL -o backrest.tar.gz \
   https://github.com/garethgeorge/backrest/releases/latest/download/backrest_Linux_x86_64.tar.gz
 tar xzf backrest.tar.gz && ./install.sh
 ```
+
+> Give the container **2 GB of memory**, with either option. A repository check keeps its temporary
+> files in `/tmp`, which is in memory. With 512 MB, the check got stuck and the web page stopped
+> answering. To change it while the container is running: `pct set <CTID> --memory 2048` on the host.
 
 > Set a **UI password** on first load, and don't expose port `9898` to the internet — it's behind
 > the LAN, and later a reverse proxy. Note the **CTID** the installer assigns; you need it next.
