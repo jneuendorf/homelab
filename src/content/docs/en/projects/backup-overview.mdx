@@ -126,8 +126,29 @@ If the reports stop, so do the pushes, and Kuma sends the alarm. Two additions a
 
 - **An alarm per source:** a push monitor each, added to `KUMA_PUSH` as `<source>=<token>`. "At risk" and
   "unknown" count as down.
-- **Service checks in the overview:** a monitor per service, **named like its container**, on a public status
-  page whose slug you enter as `KUMA_PAGE`. Everyone in your network can see that page.
+- **Service checks in the overview:** a monitor per service, see below.
+
+### Service checks
+
+Add a monitor per container, **named exactly like it**, and turn the notification on in each one. An interval
+of 60 seconds with 2 retries keeps a short restart from sending an alarm. Ask for something that only a working
+service can answer:
+
+| Service                      | Monitor type | Target                                                         |
+| ---------------------------- | ------------ | -------------------------------------------------------------- |
+| Immich                       | HTTP(s)      | `http://<address>:2283/api/server/ping`                        |
+| Jellyfin                     | HTTP(s)      | `http://<address>:8096/health`                                 |
+| Pi-hole                      | DNS          | `pi.hole` at its address: works without an internet connection |
+| Samba                        | TCP port     | 445                                                            |
+| Backrest and other web pages | HTTP(s)      | the start page                                                 |
+| Anything that needs a token  | HTTP(s)      | any page, with 401 as the accepted status code                 |
+
+Give the containers fixed addresses first (static, or reserved in your router). Otherwise a new address looks
+like an outage.
+
+Then create a status page with these monitors, enter its slug (the last part of its address) as `KUMA_PAGE` in
+`/etc/backup-overview-web.env` and restart `backup-overview-web`. Everyone in your network can see that page,
+so use service names only. A new monitor can take 5 minutes to appear in the overview.
 
 ## Limits
 

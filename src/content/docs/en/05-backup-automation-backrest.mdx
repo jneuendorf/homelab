@@ -104,7 +104,8 @@ pct set <CTID> -mp4 /rpool/bulk/photos,mp=/rpool/bulk/photos,ro=1
   _auto_ schedule belongs to an always-plugged on-site repo.)
 - **Prune + integrity check live on the _repo_, not the plan.** Edit the `ssd-offsite` repo → a
   Prune policy (~monthly) + a Check policy running `restic check` with **read-data 5–10%** to catch
-  silent bit-rot in the repo. These run whenever the drive is reachable.
+  silent bit-rot in the repo. While the drive is away they fail, unless you
+  [skip them](#skip-prune-and-check-while-the-drive-is-away).
 
 ## Verify — once, before trusting the schedule
 
@@ -141,6 +142,33 @@ Two things worth knowing for any mailbox provider:
 - **Percent-encode the password** in the URL (a stray `#`, `?`, or `/` corrupts the parse and shows
   as a bogus `535`). To isolate auth from Backrest, test SMTP directly with `swaks` from inside the
   CT — you want `235 authentication succeeded`.
+
+### Skip prune and check while the drive is away
+
+Otherwise both send an email every month. Add this **as the first entry** of the repo's `hooks` in
+`config.json`:
+
+```json
+{
+  "conditions": [
+    "CONDITION_PRUNE_START",
+    "CONDITION_PRUNE_ERROR",
+    "CONDITION_CHECK_START",
+    "CONDITION_CHECK_ERROR"
+  ],
+  "onError": "ON_ERROR_CANCEL",
+  "actionCommand": { "command": "grep -q ' /mnt/ssd-offsite ext4 ' /proc/mounts" }
+}
+```
+
+- **Why the two `_ERROR` conditions, and why first:** Backrest before 1.15 reports a cancelled prune or check as
+  an error, too. The hook then fails a second time, which skips the hooks after it, including the email. The web
+  page can only append hooks, so stop Backrest, back up the file and edit it by hand.
+- **Why the file system type:** the mount point also exists without the drive, as a folder of the host. Adapt
+  `ext4` to your drive.
+- Failed backups still send an email, and so do a prune or check that fails while the drive is mounted.
+- A skipped run counts as done, so the next one is due a month later. Click **Prune Now** while the drive is
+  connected.
 
 > **Next level:** email only catches _"a run failed."_ A command-hook **dead-man's-switch** (a
 > success-ping to an uptime monitor) also catches _"a run never happened"_ — worth adding once you
