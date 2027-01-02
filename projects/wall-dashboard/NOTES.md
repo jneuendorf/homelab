@@ -72,10 +72,14 @@ build.ts               per-app `npm run build` (if any) → esbuild shell bundle
 - **Several plans, one active.** Each plan (Normal, Urlaub …) is a text with its last 10 versions in
   `data/heating.json`; the active one is what tado should have. Editing another plan sends nothing;
   activating one sends the days that differ, after a preview. No automatic switching by date.
+- **A plan can build on another one** ("Unterplan", e.g. Ferien → Oma): its text says only which rooms
+  and days differ, the rest comes from the parent, also when that changes later. It can use the
+  parent's names; redefining one counts only for its own lines. Saving a parent sends what an active
+  child inherits, and is refused if a child needs a name that is gone. A parent can't be deleted.
 - **Changes made in tado's app belong to no plan** until a parent decides: opening the app compares
   tado with the active plan and lists the days that differ (no timer). Each can go into any number of
-  plans or be discarded; unless the active plan is one of them, tado gets the plan's day back. A day
-  is taken over whole, as tado has it. Undecided days stay in tado and block switching plans.
+  plans or be discarded; unless the active plan is one of them or inherits it, tado gets the plan's
+  day back. A day is taken over whole, as tado has it. Undecided days stay in tado and block switching plans.
   Rooms added, renamed or removed in tado are followed in all plans.
 - **Own reader** (`apps/heating/text.ts`) instead of an INI package: `ini` accepts typos silently
   and drops comments. Comparing, checking and the preview run in the browser with the same code.

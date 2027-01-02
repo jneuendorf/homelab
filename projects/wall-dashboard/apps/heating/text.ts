@@ -7,6 +7,9 @@
 //   mo-fr = 00:00 LOW, 06:30 21.5, 22:00 aus  # later lines override earlier ones
 //   di,do = 00:00 LOW, 08:00 KIDS
 //
+// A plan that builds on another one has the same syntax but says only what is different: it may
+// leave out rooms and days, and it knows the other plan's names.
+//
 // Our own reader instead of an INI package: `ini` accepts typos silently (a missing "=" or "]",
 // repeated keys), has no line numbers and drops comments. Shared by server and browser.
 import { type Entry, maxTemp, minTemp, type Week } from './logic.ts';
@@ -24,11 +27,14 @@ export type TextRoom = {
   line: number;
   heading: Span;
   lines: DayLine[];
+  /** Has gaps if the plan builds on another one. */
   week: Week;
   /** The line that decides each day. */
   source: DayLine[];
 };
-export type Parsed = { rooms: TextRoom[]; problems: Problem[]; tokens: Token[] };
+/** Temperatures by name, in capitals. */
+export type Names = ReadonlyMap<string, number>;
+export type Parsed = { rooms: TextRoom[]; problems: Problem[]; tokens: Token[]; names: Names };
 
 export const dayNames = ['mo', 'di', 'mi', 'do', 'fr', 'sa', 'so'];
 const longDays = 'Montag Dienstag Mittwoch Donnerstag Freitag Samstag Sonntag'.split(' ');
@@ -71,7 +77,7 @@ const parseDays = (key: string) => {
 };
 
 /** Degrees, null for off, or what's wrong. */
-const parseTemp = (text: string, names: Map<string, number>): number | null | string => {
+const parseTemp = (text: string, names: Names): number | null | string => {
   if (text.toLowerCase() === off) {
     return null;
   }
@@ -105,11 +111,13 @@ const parseTime = (text: string): { start: string } | string => {
   return separator === '.' ? `"${text}" ist keine Uhrzeit, meintest du ${start}?` : { start };
 };
 
-export const parse = (text: string): Parsed => {
+/** `inherited`: names of the plan this one builds on; only then may days be missing. */
+export const parse = (text: string, inherited?: Names): Parsed => {
   const rooms: TextRoom[] = [];
   const problems: Problem[] = [];
   const tokens: Token[] = [];
-  const names = new Map<string, number>();
+  const names = new Map(inherited);
+  const ownNames = new Set<string>();
   const broken = new Set<TextRoom | undefined>(); // has wrong lines: don't also report gaps
 
   text.split('\n').forEach((full, line) => {
@@ -181,13 +189,14 @@ export const parse = (text: string): Parsed => {
           problem('Tage gehören unter einen [Raum]', key.from, key.to);
         } else if (!isName(key.text) || key.text.toLowerCase() === off) {
           problem(`"${key.text}" geht nicht als Name`, key.from, Math.max(key.to, equals + 1));
-        } else if (names.has(key.text.toUpperCase())) {
+        } else if (ownNames.has(key.text.toUpperCase())) {
           problem(`${key.text} ist schon definiert`, key.from, key.to);
         } else if (typeof temp !== 'number') {
           const message = temp ?? `${key.text} braucht eine Temperatur`;
           problem(message, value.from, Math.max(value.to, value.from + 1));
         } else {
           names.set(key.text.toUpperCase(), temp);
+          ownNames.add(key.text.toUpperCase());
           token('name', key.from, key.to);
           token('temp', value.from, value.to);
         }
@@ -289,13 +298,13 @@ export const parse = (text: string): Parsed => {
       report(dead.line, 'gilt nie, spätere Zeilen überschreiben alle Tage');
     }
     const missing = longDays.filter((_, day) => !room.source[day]);
-    if (missing.length) {
+    if (missing.length && !inherited) {
       const verb = missing.length === 1 ? 'fehlt' : 'fehlen';
       report(room.line, `in [${room.name}] ${verb} ${missing.join(', ')}`);
     }
   }
   problems.sort((a, b) => a.line - b.line || a.from - b.from);
-  return { rooms, problems, tokens };
+  return { rooms, problems, tokens, names };
 };
 
 /** The text cut into pieces of one kind each, for colouring; joined, they are the text again. */

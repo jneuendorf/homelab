@@ -34,12 +34,24 @@
   opacity: 0.4;
 }
 .heat-notice,
+.heat-hint,
+.heat-result,
 .heat-dialog {
   font-size: 0.7em;
 }
 .heat-notice {
   min-height: 1.3em;
   margin: 0.2em 0;
+}
+.heat-hint {
+  margin: 0 0 0.5em;
+}
+.heat-result {
+  margin-top: 0.5em;
+}
+.heat-result pre {
+  margin: 0.4em 0 0;
+  white-space: pre-wrap;
 }
 .heat-error {
   color: #ff8a80;

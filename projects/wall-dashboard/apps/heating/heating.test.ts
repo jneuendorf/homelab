@@ -14,6 +14,7 @@ import {
   rebase,
   tidy,
 } from './merge.ts';
+import { inherited, type Plan, resolved, takeOver } from './plans.ts';
 import { daysText, parse } from './text.ts';
 
 const text = `LOW = 16
@@ -127,7 +128,7 @@ test('merge: the smallest edit that fits, names only where nothing changed', () 
   const rooms = roomsOf(text);
   const diff = (now: Room[]) => {
     const out = lines(merge(text, ids, now).text);
-    assert.deepEqual(changes(out.join('\n'), now), []);
+    assert.deepEqual(changes(roomsOf(out.join('\n')), now), []);
     return out.filter((line) => !lines(text).includes(line));
   };
   // a value on all days of a line, spacing and comment kept
@@ -239,7 +240,7 @@ test('rebase: both sides changed', () => {
 
 test('drift: goes into any plan, and editing leaves undecided days alone', () => {
   const rooms = withDays(roomsOf(text), 1, [0, 1], [['00:00', 18]]);
-  const found = drift(text, rooms);
+  const found = drift(roomsOf(text), rooms);
   assert.deepEqual(
     found.map((c) => [c.room.name, c.day, c.before.length, c.after]),
     [0, 1].map((day) => ['Büro', day, 2, [{ start: '00:00', temp: 18 }]]),
@@ -253,7 +254,7 @@ test('drift: goes into any plan, and editing leaves undecided days alone', () =>
   // only the edited day is sent; monday stays a question, tuesday is edited on top of it
   const edited = `${text}di = 00:00 19\nmi = 00:00 19\n`;
   assert.deepEqual(
-    edits(edited, text, rooms).map((c) => [c.day, c.before[0].temp]),
+    edits(roomsOf(edited), roomsOf(text), rooms).map((c) => [c.day, c.before[0].temp]),
     [
       [1, 18],
       [2, 16],
@@ -334,7 +335,7 @@ test('random tado changes: the text always says what tado has, and keeps its nam
       rooms = rooms.map((r) => (rand() < 0.7 ? { ...r, week: mutate(r.week, rand) } : r));
       const merged = merge(current, currentIds, rooms);
       assert.deepEqual(parse(merged.text).problems, [], `seed ${seed}\n${merged.text}`);
-      assert.deepEqual(changes(merged.text, rooms), [], `seed ${seed}\n${merged.text}`);
+      assert.deepEqual(roomsOf(merged.text), rooms, `seed ${seed}\n${merged.text}`);
       assert.equal(merge(merged.text, merged.ids, rooms).text, merged.text, `seed ${seed}`);
       plain += merged.text === generate(rooms) ? 1 : 0;
       ({ text: current, ids: currentIds } = merged);
@@ -342,4 +343,96 @@ test('random tado changes: the text always says what tado has, and keeps its nam
     assert.match(current, /# upstairs/);
   }
   assert.equal(plain, 0, 'fell back to plain numbers');
+});
+
+const plan = (name: string, body: string, parent?: string): Plan => ({
+  name,
+  parent,
+  versions: [{ at: 0, by: 'eltern', text: body }],
+});
+const textOf = (plans: Plan[], name: string) =>
+  plans.find((p) => p.name === name)?.versions[0].text;
+
+test('a child plan says only what is different and follows its parent', () => {
+  const child = 'COLD = HIGH - 5\nLOW = 15\n\n[Büro]\nsa-so = 00:00 COLD, 10:00 LOW\n';
+  const plans = [plan('Normal', text), plan('Oma', child, 'Normal')];
+  const rooms = roomsOf(text);
+  const names = inherited(plans, 'Oma', rooms)?.names;
+  assert.deepEqual(check(child, ['Bad', 'Büro'], names), []);
+  assert.match(check(child, ['Bad', 'Büro'])[0].message, /"HIGH" ist nicht definiert/);
+  assert.match(check('A = 9\nA = 8', [], names)[0].message, /schon definiert/);
+  const expected = withDays(
+    rooms,
+    1,
+    [5, 6],
+    [
+      ['00:00', 16],
+      ['10:00', 15],
+    ],
+  );
+  // its own LOW counts only for its own lines
+  assert.deepEqual(resolved(plans, 'Oma', rooms), expected);
+  const warmer = [plan('Normal', text.replace('HIGH = 21', 'HIGH = 22')), plans[1]];
+  const after = resolved(warmer, 'Oma', rooms);
+  assert.deepEqual(after[1].week[0][1].temp, 22);
+  assert.deepEqual(after[1].week[6][0].temp, 17);
+  // a child of the child
+  const deep = [...plans, plan('Tief', '[Büro]\nso = 00:00 COLD\n', 'Oma')];
+  assert.deepEqual(resolved(deep, 'Tief', rooms)[1].week.slice(5), [
+    expected[1].week[5],
+    [{ start: '00:00', temp: 16 }],
+  ]);
+});
+
+test('a child plan takes days from tado without repeating its parent', () => {
+  const plans = [
+    plan('Normal', text),
+    plan('Oma', '', 'Normal'),
+    plan('Reise', '[Büro]\nmo = 00:00 LOW  # weg\n', 'Normal'),
+  ];
+  const rooms = withDays(roomsOf(text), 1, [0, 1], [['00:00', 18]]);
+  const days = drift(roomsOf(text), rooms);
+  const into = (...names: string[]) =>
+    takeOver(
+      plans,
+      rooms,
+      days.map((change) => ({ change, plans: names })),
+    );
+  const child = into('Oma', 'Reise');
+  assert.equal(textOf(child, 'Oma'), '[Büro]\nmo-di = 00:00 18\n');
+  assert.equal(textOf(child, 'Reise'), '[Büro]\nmo = 00:00 18  # weg\ndi = 00:00 18  # aus tado\n');
+  assert.equal(textOf(child, 'Normal'), text);
+  const both = into('Normal', 'Oma');
+  assert.equal(textOf(both, 'Oma'), '');
+  assert.deepEqual(resolved(both, 'Oma', rooms), rooms);
+  // rooms renamed or gone in tado
+  const from = inherited(plans, 'Reise', [{ ...rooms[1], name: 'Zimmer' }], ids);
+  const now = resolved(plans, 'Reise', [{ ...rooms[1], name: 'Zimmer' }], ids);
+  const reise = textOf(plans, 'Reise') ?? '';
+  assert.equal(merge(reise, ids, now, from).text, reise.replace('Büro', 'Zimmer'));
+  const gone = merge(reise, ids, [rooms[0]], {
+    names: new Map([['LOW', 16]]),
+    rooms: [rooms[0]],
+  }).text;
+  assert.match(gone, /^# \[Büro\] {2}# nicht mehr in tado\n# mo = /);
+});
+
+test('random tado changes in a child plan: its text and the parent say what tado has', () => {
+  for (let seed = 1; seed <= 2000; seed++) {
+    const rand = random(seed);
+    let plans = [plan('Normal', text), plan('Oma', '[Bad]  # keep\nmi = 00:00 LOW\n', 'Normal')];
+    for (let step = 0; step < 4; step++) {
+      const before = resolved(plans, 'Oma', roomsOf(text));
+      const rooms = before.map((r) => ({ ...r, week: mutate(r.week, rand) }));
+      const to = ['Oma', 'Normal'].filter(() => rand() < 0.7);
+      const decided = drift(before, rooms).map((change) => ({ change, plans: to }));
+      plans = takeOver(plans, rooms, decided);
+      const names = inherited(plans, 'Oma', rooms)?.names;
+      assert.deepEqual(check(textOf(plans, 'Oma') ?? '', ['Bad', 'Büro'], names), []);
+      if (to.includes('Oma')) {
+        assert.deepEqual(resolved(plans, 'Oma', rooms), rooms, `seed ${seed}`);
+      }
+    }
+    assert.match(textOf(plans, 'Oma') ?? '', /# keep/);
+  }
 });
