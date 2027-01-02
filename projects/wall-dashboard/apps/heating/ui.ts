@@ -2,7 +2,18 @@ import type { Mount } from '#sdk';
 import { $, adoptStyle, html, raw } from '#sdk/utils';
 import type { Version } from './history.ts';
 import type { Entry, Room } from './logic.ts';
-import { type Change, changes, check, drift, edits, planned, rebase, tidy } from './merge.ts';
+import {
+  type Change,
+  changes,
+  check,
+  drift,
+  edits,
+  generate,
+  planned,
+  rebase,
+  tidy,
+} from './merge.ts';
+import { heirs, inherited, type Plan, resolved, takeOver, withText } from './plans.ts';
 import type { Decision, Plans, Schedule } from './server.ts';
 import type { Login } from './tado.ts';
 import { daysText, entriesText, type Problem, parse, pieces } from './text.ts';
@@ -26,6 +37,11 @@ const grouped = (all: Change[]) => {
   }
   return [...groups.values()];
 };
+
+/** Every plan right after the one it builds on. */
+const asTree = (plans: Plan[], parent?: string): Plan[] =>
+  plans.filter((p) => p.parent === parent).flatMap((p) => [p, ...asTree(plans, p.name)]);
+const planLabel = ({ name, parent }: Plan) => (parent === undefined ? name : `↳ ${name}`);
 
 /** A day's times, marking those the other side doesn't have. */
 const marked = (tag: 'ins' | 'del', entries: Entry[], other: Entry[]) =>
@@ -165,11 +181,11 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
     }
     const { versions } = plan;
     const isActive = name === active;
-    const activeText = plans.find((p) => p.name === active)?.versions[0].text ?? '';
-    const differing = drift(activeText, rooms);
+    const from = inherited(plans, name, rooms);
+    const differing = drift(resolved(plans, active, rooms), rooms);
     const current: Draft = {
       text: versions[0].text,
-      base: planned(versions[0].text, rooms),
+      base: resolved(plans, name, rooms),
       at: versions[0].at,
     };
     const kept = sessionStorage.getItem(draftKey(name));
@@ -182,14 +198,15 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
 
     el.innerHTML = html`<div class="heat">
       <div class="heat-plans" role="group" aria-label="Heizpläne">
-        ${plans.map((p) =>
+        ${asTree(plans).map((p) =>
           raw(
             html`<button class="ui-chip" data-plan="${p.name}" aria-pressed="${p === plan}">
-              ${p.name}${p.name === active ? ' (aktiv)' : ''}
+              ${planLabel(p)}${p.name === active ? ' (aktiv)' : ''}
             </button>`,
           ),
         )}
         <button class="ui-chip" data-do="copy">＋ Neuer Plan</button>
+        <button class="ui-chip" data-do="child">＋ Unterplan von ${name}</button>
       </div>
       ${differing.length
         ? raw(
@@ -208,6 +225,14 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
         <button class="ui-btn ui-btn--primary" data-do="save">Speichern …</button>
       </div>
       <p class="heat-notice ui-dim" role="status"></p>
+      ${from
+        ? raw(
+            html`<p class="heat-hint ui-dim">
+              Baut auf ${plan.parent} auf: Hier steht nur, was anders ist, auch einzelne Tage. Der
+              Rest kommt von dort, auch wenn er sich später ändert.
+            </p>`,
+          )
+        : ''}
       <div class="heat-editor">
         <pre aria-hidden="true"></pre>
         <textarea
@@ -219,6 +244,14 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
         ></textarea>
       </div>
       <div class="heat-problems" aria-live="polite"></div>
+      ${from
+        ? raw(
+            html`<details class="heat-result">
+              <summary>Ergibt zusammen mit ${plan.parent}</summary>
+              <pre></pre>
+            </details>`,
+          )
+        : ''}
       <div class="heat-actions">
         ${isActive
           ? ''
@@ -251,15 +284,19 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
 
     let problems: Problem[] = [];
     const render = () => {
-      const { tokens } = parse(area.value);
+      const { tokens } = parse(area.value, from?.names);
       $(el, 'pre').innerHTML = pieces(area.value, tokens)
         .map(({ text, kinds }) => html`<span class="${kinds}">${text}</span>`)
         .join('');
-      problems = check(area.value, names);
+      problems = check(area.value, names, from?.names);
       problemList.innerHTML = problems
         .map((p, i) => html`<button data-problem="${i}">${p.message}</button>`)
         .join('');
       button.disabled = problems.length > 0 || area.value === current.text;
+      if (from && !problems.length) {
+        const week = planned(area.value, from.rooms, undefined, from.names);
+        $(el, '.heat-result pre').textContent = generate(week);
+      }
     };
     const renderVersions = () => {
       const picked = shown === draft ? -1 : versions.findIndex((v) => v.text === shown.text);
@@ -372,7 +409,7 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
       if (differing.length) {
         return askDrift();
       }
-      const list = changes(current.text, rooms);
+      const list = changes(current.base, rooms);
       ask(
         html`<h2>${name} aktivieren?</h2>
           ${list.length
@@ -401,28 +438,41 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
               ${label}
             </button>`,
           );
-        /** What it does to a plan other than the active one, which has its own times. */
-        const effect = (group: (typeof groups)[number], to: string) => {
-          const text = plans.find((p) => p.name === to)?.versions[0].text ?? '';
-          const week = planned(text, rooms).find((r) => r.id === group.room.id)?.week ?? [];
-          const days = group.days.map((day) => ({ ...group, day, before: week[day] }));
-          const list = days.filter((c) => JSON.stringify(c.before) !== JSON.stringify(c.after));
-          return raw(
-            list.length
-              ? html`<p>Im Plan ${to}:</p>
-                  ${diffList(list)}`
-              : html`<p>Im Plan ${to} steht es schon so.</p>`,
+        /** What a choice does to the plans, also to those that build on a chosen one. */
+        const effects = groups.map((group, i) => {
+          const chosen = choices[i];
+          if (!chosen) {
+            return { back: false, others: [] };
+          }
+          const decided = group.days.map((day) => ({ change: { ...group, day }, plans: chosen }));
+          const next = takeOver(plans, rooms, decided);
+          const now = resolved(next, active, rooms);
+          const others = asTree(plans).flatMap(({ name: to }) => {
+            const list = changes(resolved(next, to, rooms), resolved(plans, to, rooms));
+            if (to === active || (!list.length && !chosen.includes(to))) {
+              return [];
+            }
+            return raw(
+              list.length
+                ? html`<p>Im Plan ${to}:</p>
+                    ${diffList(list)}`
+                : html`<p>Im Plan ${to} steht es schon so.</p>`,
+            );
+          });
+          const back = changes(now, rooms).some(
+            (c) => c.room.id === group.room.id && group.days.includes(c.day),
           );
-        };
-        const back = choices.some((plans) => plans && !plans.includes(active));
+          return { back, others };
+        });
+        const back = effects.some((e) => e.back);
         ask(
           html`<h2>${unsent ? `Noch nicht wie ${active}` : 'Änderungen in tado'}</h2>
             <p>
               ${unsent
                 ? 'Diese Tage kamen beim letzten Senden nicht an, oder jemand hat sie in tado geändert.'
                 : 'Wähle je Änderung die Pläne, in die sie gehört.'}
-              In tado bleibt, was dort steht, nur wenn der aktive Plan (${active}) dabei ist. Ohne
-              Auswahl wird später wieder gefragt.
+              In tado bleibt, was dort steht, nur wenn der aktive Plan (${active}) dabei ist oder es
+              erbt. Ohne Auswahl wird später wieder gefragt.
             </p>
             <ul>
               ${groups.map((group, i) => {
@@ -438,12 +488,12 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
                         unsent ? 'Plan nochmal senden' : 'Verwerfen',
                         chosen?.length === 0,
                       )}
-                      ${plans.map((p) =>
+                      ${asTree(plans).map((p) =>
                         chip(i, p.name, `→ ${p.name}`, chosen?.includes(p.name) ?? false),
                       )}
                     </span>
-                    ${(chosen ?? []).filter((to) => to !== active).map((to) => effect(group, to))}
-                    ${chosen && !chosen.includes(active)
+                    ${effects[i].others}
+                    ${effects[i].back
                       ? raw(html`<p class="ui-dim">tado geht zurück auf ${active}.</p>`)
                       : ''}
                   </li>`,
@@ -495,6 +545,13 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
           act('copy', { plan: name, name: wanted }, wanted, `✓ Angelegt als Kopie von ${name}.`);
         }
       },
+      child: () => {
+        const wanted = askName(`Name für den Unterplan von ${name} (z. B. Oma, Dienstreise):`, '');
+        if (wanted) {
+          const body = { plan: name, name: wanted, child: true };
+          act('copy', body, wanted, `✓ Angelegt, noch ohne Unterschied zu ${name}.`);
+        }
+      },
       rename: async () => {
         const wanted = askName('Neuer Name:', name);
         if (!wanted || wanted === name) {
@@ -508,6 +565,10 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
         sessionStorage.removeItem(draftKey(done ? name : wanted));
       },
       remove: () => {
+        const children = heirs(plans, name).map((p) => p.name);
+        if (children.length) {
+          return say(`Darauf bauen noch Pläne auf: ${children.join(', ')}`);
+        }
         if (confirm(`Plan ${name} mit allen Versionen löschen?`)) {
           sessionStorage.removeItem(draftKey(name));
           act('remove', { plan: name }, active, `✓ ${name} gelöscht.`);
@@ -551,6 +612,9 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
       const [unknown] = check(
         area.value,
         fresh.rooms.map((r) => r.name),
+        fresh.plans.some((p) => p.name === name)
+          ? inherited(fresh.plans, name, fresh.rooms)?.names
+          : undefined,
       );
       if (unknown) {
         return say(unknown.message); // a room was renamed or removed in tado meanwhile
@@ -564,12 +628,26 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
         return say(`Den Plan ${name} gibt es nicht mehr, er wurde woanders gelöscht.`);
       }
       const [latest] = now.versions;
-      const planNow = planned(latest.text, fresh.rooms);
-      const { text, conflicts } = rebase(area.value, shown.base, planNow, prefer);
+      const planNow = resolved(fresh.plans, name, fresh.rooms);
       const overwritten = now.versions.some((v) => v.at > shown.at);
-      const sends = fresh.active === name;
-      const list = sends ? edits(text, latest.text, fresh.rooms) : changes(text, planNow);
-      const undecided = conflicts.length > 0 && !prefer;
+      // ponytail: a child plan is taken whole from one side, its gaps can't be merged by day
+      const isChild = now.parent !== undefined;
+      const { text, conflicts } = isChild
+        ? { text: prefer === 'saved' ? latest.text : area.value, conflicts: [] }
+        : rebase(area.value, shown.base, planNow, prefer);
+      const undecided = (conflicts.length > 0 || (isChild && overwritten)) && !prefer;
+      const next = withText(fresh.plans, name, text, 'eltern');
+      const others = heirs(next, name).map((p) => p.name);
+      const sends = fresh.active === name || others.includes(fresh.active);
+      const own = changes(resolved(next, name, fresh.rooms), planNow);
+      const toSend = sends
+        ? edits(
+            resolved(next, fresh.active, fresh.rooms),
+            resolved(fresh.plans, fresh.active, fresh.rooms),
+            fresh.rooms,
+          )
+        : [];
+      const list = fresh.active === name ? toSend : own;
       const choice = (value: string, label: string) =>
         raw(
           html`<button class="ui-chip" data-prefer="${value}" aria-pressed="${prefer === value}">
@@ -577,11 +655,17 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
           </button>`,
         );
       ask(
-        html`<h2>
-            ${name} ${sends && list.length ? 'speichern und an tado senden' : 'speichern'}?
-          </h2>
+        html`<h2>${name} ${toSend.length ? 'speichern und an tado senden' : 'speichern'}?</h2>
           <p class="heat-error" role="alert">${warning}</p>
-          ${overwritten
+          ${overwritten && isChild
+            ? raw(
+                html`<p>Der Plan wurde inzwischen woanders geändert. Welcher Text soll gelten?</p>
+                  <p class="heat-choice">
+                    ${choice('mine', 'Meinen nehmen')} ${choice('saved', 'Den anderen nehmen')}
+                  </p>`,
+              )
+            : ''}
+          ${overwritten && !isChild
             ? raw(
                 html`<p>
                   Der Plan wurde inzwischen woanders geändert. Andere Zeiten von dort bleiben, Namen
@@ -611,16 +695,31 @@ export const mount: Mount<Record<string, never>> = (el, ctx) => {
           ${undecided
             ? ''
             : list.length
-              ? diffList(list, [sends ? 'tado' : 'bisher', 'neu'])
+              ? diffList(list, [fresh.active === name ? 'tado' : 'bisher', 'neu'])
               : raw('<p>Die Heizzeiten bleiben gleich, nur der Text wird gespeichert.</p>')}
+          ${others.length && own.length && !undecided
+            ? raw(
+                html`<p>Gilt auch für ${others.join(', ')}, soweit dort nichts anderes steht.</p>`,
+              )
+            : ''}
+          ${sends && fresh.active !== name && !undecided
+            ? raw(
+                toSend.length
+                  ? html`<p>Aktiv ist ${fresh.active}. Das ändert sich dadurch in tado:</p>
+                      ${diffList(toSend, ['tado', 'neu'])}`
+                  : html`<p class="ui-dim">
+                      Aktiv ist ${fresh.active}. In tado ändert sich dadurch nichts.
+                    </p>`,
+              )
+            : ''}
           ${sends ? '' : raw(html`<p class="ui-dim">In tado bleibt ${fresh.active} aktiv.</p>`)}
-          ${footer(sends && list.length ? 'Senden' : 'Speichern', undecided)}`,
+          ${footer(toSend.length ? 'Senden' : 'Speichern', undecided)}`,
         async (data) => {
           if (data.prefer) {
             preview(fresh, warning, data.prefer as 'mine' | 'saved');
           } else if (data.do === 'ok') {
             busy();
-            await save(fresh, text, sends);
+            await save(fresh, text, toSend.length > 0);
           }
         },
       );

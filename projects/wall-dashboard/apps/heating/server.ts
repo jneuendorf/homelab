@@ -1,10 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { Handler, ServerContext } from '#sdk';
-import { remember, type Version } from './history.ts';
+import type { Version } from './history.ts';
 import { type Room, sameEntries } from './logic.ts';
 import {
-  adopt,
   type Change,
   changes,
   check,
@@ -12,10 +11,10 @@ import {
   edits,
   idsOf,
   merge,
-  planned,
   type RoomIds,
   tidy,
 } from './merge.ts';
+import { heirs, inherited, type Plan, resolved, takeOver, withText } from './plans.ts';
 import { TadoError, tadoClient, writePrivate } from './tado.ts';
 import { daysText } from './text.ts';
 
@@ -23,8 +22,6 @@ import { daysText } from './text.ts';
 // The token opens the whole tado account, and the times tell when nobody is home.
 const dataDir = dirname(process.env.WALL_DATA ?? join(import.meta.dirname, '../../data/wall.db'));
 
-/** A heating plan; `versions[0]` is its text. The name identifies it. */
-export type Plan = { name: string; versions: Version[] };
 export type Plans = {
   /** Name of the plan that is in tado. */
   active: string;
@@ -38,8 +35,8 @@ export type Schedule = Plans & { rooms: Room[] };
 /** What a screen's preview was made from; the server refuses if that isn't current any more. */
 export type Base = { rev: number; base: Room[] };
 export type Save = Base & { plan: string; text: string };
-/** Days of a room as tado has them go into `plans`; tado gets the active plan's back unless it is
- *  one of them. No plans = discard. */
+/** Days of a room as tado has them go into `plans`; tado gets the active plan's back unless that
+ *  says the same by then. No plans = discard. */
 export type Decision = { room: number; days: number[]; plans: string[] };
 type Saved = Plans & { ids: RoomIds };
 
@@ -114,25 +111,20 @@ export const heatingHandler = (
     }
     return plan;
   };
-  /** `saved` with other texts; a plan whose text stays the same gets no new version. */
-  const withTexts = (saved: Saved, by: Version['by'], textOf: (plan: Plan) => string): Saved => ({
-    ...saved,
-    plans: saved.plans.map((plan) => ({
-      ...plan,
-      versions: remember(plan.versions, { at: Date.now(), by, text: textOf(plan) }),
-    })),
-  });
+  const active = (saved: Saved, rooms: Room[]) => resolved(saved.plans, saved.active, rooms);
 
   const open = async (): Promise<Schedule> => {
     const rooms = await tado.rooms();
     const saved = await load();
     // rooms that are new, renamed or gone in tado are the same for all plans; times only differ
-    const next = withTexts(saved, 'tado', ({ versions }) => {
-      const text = versions[0]?.text ?? '';
-      return merge(text, saved.ids, planned(text, rooms, saved.ids)).text;
-    });
-    next.ids = idsOf(rooms);
-    next.unsent &&= drift(find(next, next.active).versions[0].text, rooms).length > 0;
+    const plans = saved.plans.reduce((done, { name, versions }) => {
+      const wanted = resolved(saved.plans, name, rooms, saved.ids);
+      const from = inherited(saved.plans, name, rooms, saved.ids);
+      const { text } = merge(versions[0]?.text ?? '', saved.ids, wanted, from);
+      return withText(done, name, text, 'tado');
+    }, saved.plans);
+    const next = { ...saved, plans, ids: idsOf(rooms) };
+    next.unsent &&= drift(active(next, rooms), rooms).length > 0;
     const changed = JSON.stringify(next) !== JSON.stringify(saved);
     return { rooms, ...forScreen(changed ? await store(next) : saved) };
   };
@@ -172,31 +164,39 @@ export const heatingHandler = (
 
   const save = async (body: Save) => {
     const saved = await current(body);
-    const old = find(saved, body.plan).versions[0].text;
-    const [problem] = check(body.text, Object.keys(saved.ids));
-    if (problem) {
-      throw new TadoError(problem.message, 400);
+    const plan = find(saved, body.plan);
+    const next = {
+      ...saved,
+      plans: withText(saved.plans, plan.name, tidy(body.text), 'eltern'),
+    };
+    const affected = heirs(next.plans, plan.name);
+    // those that build on it too: they may use a name that is gone now
+    for (const { name } of [plan, ...affected]) {
+      const names = inherited(next.plans, name, [])?.names;
+      const { text } = find(next, name).versions[0];
+      const [problem] = check(text, Object.keys(saved.ids), names);
+      if (problem) {
+        const where = name === plan.name ? '' : `Der Plan „${name}“ passt dann nicht mehr. `;
+        throw new TadoError(where + problem.message, 400);
+      }
     }
-    const next = withTexts(saved, 'eltern', (plan) =>
-      plan.name === body.plan ? tidy(body.text) : plan.versions[0].text,
-    );
-    if (body.plan !== saved.active) {
-      return { answer: forScreen(await store(next)), log: `${body.plan} bearbeitet` };
+    if (![plan, ...affected].some((p) => p.name === saved.active)) {
+      return { answer: forScreen(await store(next)), log: `${plan.name} bearbeitet` };
     }
     const rooms = await currentRooms(body);
-    const toSend = edits(body.text, old, rooms);
-    return { answer: await push(next, rooms, toSend), log: `${body.plan}: ${summary(toSend)}` };
+    const toSend = edits(active(next, rooms), active(saved, rooms), rooms);
+    return { answer: await push(next, rooms, toSend), log: `${plan.name}: ${summary(toSend)}` };
   };
 
   const activate = async (body: Base & { plan: string }) => {
     const saved = await current(body);
-    const { text } = find(saved, body.plan).versions[0];
+    find(saved, body.plan);
     const rooms = await currentRooms(body);
-    if (drift(find(saved, saved.active).versions[0].text, rooms).length) {
+    if (drift(active(saved, rooms), rooms).length) {
       throw new TadoError('Erst über die Änderungen aus tado entscheiden', 400);
     }
-    const toSend = changes(text, rooms);
-    const answer = await push({ ...saved, active: body.plan }, rooms, toSend);
+    const next = { ...saved, active: body.plan };
+    const answer = await push(next, rooms, changes(active(next, rooms), rooms));
     return { answer, log: `${body.plan} aktiviert` };
   };
 
@@ -207,7 +207,7 @@ export const heatingHandler = (
     }
     const rooms = await currentRooms(body);
     // days without a decision stay as they are, in tado and as a question
-    const decided = drift(find(saved, saved.active).versions[0].text, rooms).flatMap((change) => {
+    const decided = drift(active(saved, rooms), rooms).flatMap((change) => {
       const decision = body.decisions.find(
         (d) => d.room === change.room.id && d.days.includes(change.day),
       );
@@ -215,13 +215,11 @@ export const heatingHandler = (
     });
     const goingTo = (name: string) =>
       decided.filter((d) => d.plans.includes(name)).map((d) => d.change);
-    const next = withTexts(saved, 'tado', ({ name, versions }) => {
-      const days = goingTo(name);
-      return days.length ? adopt(versions[0].text, days, rooms) : versions[0].text;
-    });
-    const back = decided
-      .filter((d) => !d.plans.includes(saved.active))
-      .map(({ change }) => ({ ...change, before: change.after, after: change.before }));
+    const next = { ...saved, plans: takeOver(saved.plans, rooms, decided) };
+    // not simply "the active plan wasn't chosen": it may inherit the day from one that was
+    const back = changes(active(next, rooms), rooms).filter((c) =>
+      decided.some(({ change }) => change.room.id === c.room.id && change.day === c.day),
+    );
     const log = [
       ...saved.plans.flatMap(({ name }) => {
         const days = goingTo(name);
@@ -244,16 +242,23 @@ export const heatingHandler = (
     return name;
   };
   type Named = Pick<Base, 'rev'> & { plan: string; name: string };
-  const copy = async (body: Named) => {
+  /** A new plan: a copy, or with `child` an empty one that builds on the given plan. */
+  const copy = async (body: Named & { child?: boolean }) => {
     const saved = await current(body);
     const name = freeName(saved, body.name);
     if (saved.plans.length >= maxPlans) {
       throw new TadoError(`Mehr als ${maxPlans} Pläne gehen nicht`, 400);
     }
-    const { text } = find(saved, body.plan).versions[0];
-    const plan: Plan = { name, versions: [{ at: Date.now(), by: 'eltern', text }] };
+    const source = find(saved, body.plan);
+    const text = body.child ? '' : source.versions[0].text;
+    const plan: Plan = {
+      name,
+      parent: body.child ? source.name : source.parent,
+      versions: [{ at: Date.now(), by: 'eltern', text }],
+    };
     const next = await store({ ...saved, plans: [...saved.plans, plan] });
-    return { answer: forScreen(next), log: `${name} angelegt (Kopie von ${body.plan})` };
+    const how = body.child ? 'baut auf' : 'Kopie von';
+    return { answer: forScreen(next), log: `${name} angelegt (${how} ${source.name})` };
   };
   const rename = async (body: Named) => {
     const saved = await current(body);
@@ -262,7 +267,11 @@ export const heatingHandler = (
     const next = await store({
       ...saved,
       active: saved.active === old.name ? name : saved.active,
-      plans: saved.plans.map((p) => (p === old ? { ...p, name } : p)),
+      plans: saved.plans.map((p) => ({
+        ...p,
+        name: p === old ? name : p.name,
+        parent: p.parent === old.name ? name : p.parent,
+      })),
     });
     return { answer: forScreen(next), log: `${old.name} heißt jetzt ${name}` };
   };
@@ -271,6 +280,10 @@ export const heatingHandler = (
     const plan = find(saved, body.plan);
     if (plan.name === saved.active) {
       throw new TadoError('Der aktive Plan lässt sich nicht löschen', 400);
+    }
+    const children = heirs(saved.plans, plan.name).map((p) => p.name);
+    if (children.length) {
+      throw new TadoError(`Darauf bauen noch Pläne auf: ${children.join(', ')}`, 400);
     }
     const next = await store({ ...saved, plans: saved.plans.filter((p) => p !== plan) });
     return { answer: forScreen(next), log: `${plan.name} gelöscht` };

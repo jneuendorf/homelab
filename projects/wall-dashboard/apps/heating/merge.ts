@@ -6,6 +6,7 @@ import {
   type DayLine,
   daysText,
   entriesText,
+  type Names,
   type Problem,
   parse,
   type TextEntry,
@@ -16,6 +17,8 @@ import {
 /** Which tado room a heading stands for, so a room renamed in tado keeps its lines. */
 export type RoomIds = Record<string, number>;
 export type Merged = { text: string; ids: RoomIds };
+/** What a plan gets from the one it builds on. */
+export type Inherited = { names: Names; rooms: Room[] };
 
 const fromTado = '# aus tado';
 const allDays = [0, 1, 2, 3, 4, 5, 6];
@@ -34,16 +37,20 @@ const groupBy = <K>(days: number[], key: (day: number) => K, same: (a: K, b: K) 
   return groups;
 };
 
-const roomText = ({ name, week }: Room) =>
-  [
-    `[${name}]`,
-    ...groupBy(allDays, (day) => week[day], sameEntries).map(
-      ({ key, days }) => `${daysText(days)} = ${entriesText(key)}`,
-    ),
-  ].join('\n');
+const dayLines = (week: Week, days: number[]) =>
+  groupBy(days, (day) => week[day], sameEntries).map(
+    ({ key, days }) => `${daysText(days)} = ${entriesText(key)}`,
+  );
 
-/** Plain text for tado's schedule, without names or comments. */
-export const generate = (rooms: Room[]) => `${rooms.map(roomText).join('\n\n')}\n`;
+/** Plain text for these times, without names or comments; only what differs from `below`. */
+export const generate = (rooms: Room[], below?: Room[]) =>
+  rooms
+    .flatMap(({ id, name, week }) => {
+      const other = below?.find((r) => r.id === id)?.week;
+      const days = allDays.filter((day) => !other || !sameEntries(week[day], other[day]));
+      return days.length ? [`${[`[${name}]`, ...dayLines(week, days)].join('\n')}\n`] : [];
+    })
+    .join('\n');
 
 export const idsOf = (rooms: Room[]): RoomIds =>
   Object.fromEntries(rooms.map((r) => [r.name, r.id]));
@@ -82,7 +89,7 @@ const patchLine = (full: string, line: DayLine, target: Entry[]) => {
   return out;
 };
 
-const patchRoom = (lines: string[][], room: TextRoom, target: Week) => {
+const patchRoom = (lines: string[][], room: TextRoom, target: Week, below?: Week) => {
   for (const line of room.lines) {
     const active = allDays.filter((day) => room.source[day] === line);
     const changed = active.filter((day) => !sameEntries(room.week[day], target[day]));
@@ -99,6 +106,11 @@ const patchRoom = (lines: string[][], room: TextRoom, target: Week) => {
     // right below its line: nothing further down covers these days
     lines[line.line].push(...added);
   }
+  const added = allDays.filter(
+    (day) => !room.source[day] && below && !sameEntries(target[day], below[day]),
+  );
+  const last = room.lines.at(-1)?.line ?? room.line;
+  lines[last].push(...dayLines(target, added).map((line) => `${line}  ${fromTado}`));
 };
 
 /** An empty line above every room; comments right above a heading stay with it. */
@@ -136,23 +148,29 @@ const matchRooms = (written: TextRoom[], ids: RoomIds, rooms: Room[]) => {
   return { match, free };
 };
 
-/** tado's rooms with the times a plan wants; rooms it doesn't have yet keep tado's. */
-export const planned = (text: string, rooms: Room[], ids = idsOf(rooms)): Room[] => {
-  const parsed = parse(text);
+/** `rooms` with the times a text wants; what it doesn't mention stays: tado's times for a room that
+ *  is new, or those of the plan this one builds on (then with its `names`). */
+export const planned = (text: string, rooms: Room[], ids = idsOf(rooms), names?: Names): Room[] => {
+  const parsed = parse(text, names);
   if (parsed.problems.length) {
     return rooms;
   }
   const { match } = matchRooms(parsed.rooms, ids, rooms);
   const weeks = new Map([...match].map(([written, room]) => [room, written.week]));
-  return rooms.map((room) => ({ ...room, week: weeks.get(room) ?? room.week }));
+  return rooms.map((room) => ({
+    ...room,
+    week: room.week.map((entries, day) => weeks.get(room)?.[day] ?? entries),
+  }));
 };
 
-/** The text changed to say `rooms`. Returns the same (tidy) text if the values match. */
-export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
+/** The text changed to say `rooms`. Returns the same (tidy) text if the values match. With `from`
+ *  it gets only what that doesn't say already. */
+export const merge = (written: string, ids: RoomIds, rooms: Room[], from?: Inherited): Merged => {
   const text = tidy(written);
-  const parsed = parse(text);
-  if (!parsed.rooms.length || parsed.problems.length) {
-    return { text: generate(rooms), ids: idsOf(rooms) };
+  const parsed = parse(text, from?.names);
+  const plain = { text: generate(rooms, from?.rooms), ids: idsOf(rooms) };
+  if ((!parsed.rooms.length && !from) || parsed.problems.length) {
+    return plain;
   }
   const { match, free } = matchRooms(parsed.rooms, ids, rooms);
 
@@ -161,7 +179,7 @@ export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
   parsed.rooms.forEach((textRoom, i) => {
     const room = match.get(textRoom);
     if (room) {
-      patchRoom(lines, textRoom, room.week);
+      patchRoom(lines, textRoom, room.week, from?.rooms.find((r) => r.id === room.id)?.week);
       if (room.name !== textRoom.name) {
         const { from, to } = textRoom.heading;
         const [full] = lines[textRoom.line];
@@ -179,78 +197,82 @@ export const merge = (written: string, ids: RoomIds, rooms: Room[]): Merged => {
     lines[textRoom.line][0] += '  # nicht mehr in tado';
   });
   let merged = lines.flat().join('\n');
-  if (free.size) {
-    merged = `${merged.trimEnd()}\n\n${generate([...free])}`;
+  const more = generate([...free], from?.rooms);
+  if (more) {
+    merged = [merged.trimEnd(), more].filter(Boolean).join('\n\n');
   }
 
   // plain numbers rather than anything that doesn't say exactly what tado has
-  return matches(merged, rooms)
-    ? { text: merged, ids: idsOf(rooms) }
-    : { text: generate(rooms), ids: idsOf(rooms) };
+  return matches(merged, rooms, from) ? { text: merged, ids: idsOf(rooms) } : plain;
 };
 
-const matches = (text: string, rooms: Room[]) => {
-  const { rooms: written, problems } = parse(text);
+const matches = (text: string, rooms: Room[], from?: Inherited) => {
+  const { rooms: written, problems } = parse(text, from?.names);
   return (
     !problems.length &&
-    written.length === rooms.length &&
+    (from || written.length === rooms.length) &&
     rooms.every((room) => {
-      const found = written.find((w) => w.name === room.name);
-      return found && allDays.every((day) => sameEntries(found.week[day], room.week[day]));
+      const found = written.find((w) => w.name === room.name)?.week;
+      const below = from?.rooms.find((r) => r.id === room.id)?.week;
+      return allDays.every((day) => {
+        const entries = found?.[day] ?? below?.[day];
+        return entries && sameEntries(entries, room.week[day]);
+      });
     })
   );
 };
 
 /** What's wrong with the text, including rooms tado doesn't have. */
-export const check = (text: string, names: string[]): Problem[] => {
-  const { rooms: written, problems } = parse(text);
+export const check = (text: string, rooms: string[], inherited?: Names): Problem[] => {
+  const { rooms: written, problems } = parse(text, inherited);
   const unknown = written
-    .filter((w) => w.name && !names.includes(w.name))
+    .filter((w) => w.name && !rooms.includes(w.name))
     .map(({ name, line, heading }) => ({
       line,
       ...heading,
-      message: `Zeile ${line + 1}: tado hat keinen Raum [${name}] (nur ${names.join(', ')})`,
+      message: `Zeile ${line + 1}: tado hat keinen Raum [${name}] (nur ${rooms.join(', ')})`,
     }));
   return [...problems, ...unknown].sort((a, b) => a.line - b.line);
 };
 
 export type Change = { room: Room; day: number; before: Entry[]; after: Entry[] };
-/** The days to send so that tado matches a text without problems. Rooms it leaves out stay. */
-export const changes = (text: string, rooms: Room[]): Change[] =>
-  parse(text).rooms.flatMap((written) => {
-    const room = rooms.find((r) => r.name === written.name);
-    return room
+/** The days to send so that `rooms` become what is `wanted`. */
+export const changes = (wanted: Room[], rooms: Room[]): Change[] =>
+  rooms.flatMap((room) => {
+    const week = wanted.find((r) => r.id === room.id)?.week;
+    return week
       ? allDays
-          .filter((day) => !sameEntries(written.week[day], room.week[day]))
-          .map((day) => ({ room, day, before: room.week[day], after: written.week[day] }))
+          .filter((day) => !sameEntries(week[day], room.week[day]))
+          .map((day) => ({ room, day, before: room.week[day], after: week[day] }))
       : [];
   });
 
 const sameDay = (a: Change, b: Change) => a.room.id === b.room.id && a.day === b.day;
 
 /** What tado has (`after`) where it differs from the plan (`before`). */
-export const drift = (text: string, rooms: Room[]): Change[] =>
-  changes(text, rooms).map((c) => ({ ...c, before: c.after, after: c.before }));
+export const drift = (wanted: Room[], rooms: Room[]): Change[] =>
+  changes(wanted, rooms).map((c) => ({ ...c, before: c.after, after: c.before }));
 
-/** The days to send when a plan's text goes from `old` to `text`. Days that differ in tado but
- *  weren't edited are left alone: a parent still has to decide about them. */
-export const edits = (text: string, old: string, rooms: Room[]): Change[] => {
-  const edited = changes(text, planned(old, rooms));
-  return changes(text, rooms).filter((c) => edited.some((e) => sameDay(c, e)));
+/** The days to send when a plan goes from `old` to `wanted`. Days that differ in tado but weren't
+ *  edited are left alone: a parent still has to decide about them. */
+export const edits = (wanted: Room[], old: Room[], rooms: Room[]): Change[] => {
+  const edited = changes(wanted, old);
+  return changes(wanted, rooms).filter((c) => edited.some((e) => sameDay(c, e)));
 };
 
 /** The text with some days as tado has them; returned unchanged if there are none. */
-export const adopt = (text: string, days: Change[], rooms: Room[]) =>
+export const adopt = (text: string, days: Change[], rooms: Room[], from?: Inherited) =>
   merge(
     text,
     idsOf(rooms),
-    planned(text, rooms).map((room) => ({
+    planned(text, from?.rooms ?? rooms, idsOf(rooms), from?.names).map((room) => ({
       ...room,
       week: room.week.map(
         (entries, day) =>
           days.find((c) => c.room.id === room.id && c.day === day)?.after ?? entries,
       ),
     })),
+    from,
   ).text;
 
 export type Conflict = { room: string; day: number; mine: Entry[]; saved: Entry[] };

@@ -168,6 +168,58 @@ test('changes in tado: kept out of the plans until someone decides', async (t) =
   assert.equal(logs.at(-1), '🌡️ aus tado: zurückgesetzt: Büro mi');
 });
 
+test('child plans: follow their parent, also into tado', async (t) => {
+  const { tado, open, act, edited, logs } = setup(t);
+  await act('copy', { plan: 'Normal', name: 'Oma', child: true });
+  assert.equal(logs.at(-1), '🌡️ Oma angelegt (baut auf Normal)');
+  const text = '[Bad]\nmo-so = 00:00 WARM-6\n';
+  await act('save', { ...edited(await open(), '', '', 'Oma'), text }, 400);
+  const normal = versionsOf(await open())[0].text;
+  await act('save', { ...edited(await open(), '', ''), text: `WARM = 21\n\n${normal}` });
+  await act('save', { ...edited(await open(), '', '', 'Oma'), text });
+  await act('activate', { plan: 'Oma' });
+  assert.equal(tado.posts.length, 7);
+  assert.deepEqual(
+    tado.rooms.map((r) => r.week[0]),
+    [cold, home()[1].week[0]],
+  );
+
+  // the parent changes: only what the active child inherits is sent
+  tado.posts.length = 0;
+  const all = versionsOf(await open())[0].text;
+  const warmer = all.replaceAll('mo-so = 00:00 16', 'mo-so = 00:00 17');
+  await act('save', { ...edited(await open(), '', ''), text: warmer });
+  assert.equal(tado.posts.length, 7);
+  assert.ok(tado.posts.every((p) => p.startsWith('Büro')));
+  // a name the child needs can't go, its parent can't be removed
+  const before = await open();
+  const res = await act('save', { ...edited(before, 'WARM = 21', '') }, 400);
+  assert.match(await res.text(), /„Oma“ passt dann nicht mehr.*"WARM" ist nicht definiert/);
+  assert.deepEqual(await open(), before);
+
+  // a change in tado goes into the parent: the active child inherits it where it says nothing
+  tado.posts.length = 0;
+  tado.rooms[0].week[0] = home()[0].week[0];
+  tado.rooms[1].week[0] = cold;
+  await act('resolve', {
+    decisions: [1, 2].map((room) => ({ room, days: [0], plans: ['Normal'] })),
+  });
+  assert.deepEqual(tado.posts, ['Bad MONDAY']);
+  assert.deepEqual(tado.rooms[0].week[0], cold);
+  assert.equal(versionsOf(await open(), 'Oma')[0].text, text);
+
+  await act('rename', { plan: 'Normal', name: 'Alltag' });
+  assert.equal((await open()).plans[1].parent, 'Alltag');
+  await act('copy', { plan: 'Oma', name: 'Opa' });
+  assert.equal((await open()).plans[2].parent, 'Alltag');
+  await act('activate', { plan: 'Alltag' });
+  await act('remove', { plan: 'Oma' });
+  await act('activate', { plan: 'Opa' });
+  await act('remove', { plan: 'Alltag' }, 400);
+  // opening changes nothing
+  assert.deepEqual(await open(), await open());
+});
+
 test('rooms added or renamed in tado reach every plan', async (t) => {
   const { tado, open, act } = setup(t);
   await act('copy', { plan: 'Normal', name: 'Urlaub' });
